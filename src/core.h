@@ -2,6 +2,7 @@
 #pragma once
 #include <QColor>
 #include <QJsonObject>
+#include <QJsonArray>
 #include <QRectF>
 #include <QStringList>
 #include <QVector>
