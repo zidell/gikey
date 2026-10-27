@@ -36,7 +36,8 @@ void Overlay::paintEvent(QPaintEvent *){
     QVector<QRectF> labels;
     for(auto &t:targets){
         if(!t.code.startsWith(prefix)||!QRectF(screen->geometry()).intersects(t.box))continue;
-        QString text=t.code.toUpper();double tw=fm.horizontalAdvance(text)+2*cfg.paddingX,th=fm.height()+2*cfg.paddingY;
+        QString text=t.code.toUpper();auto inkBounds=fm.tightBoundingRect(text);
+        double tw=inkBounds.width()+2*cfg.paddingX+2,th=inkBounds.height()+2*cfg.paddingY+2;
         auto r=t.box.translated(offset);bool scroll=t.kind=="scroll";
         // Anchors are the target's upper-left and the scroll region's upper-right.
         double x=scroll?r.right()-tw-3:r.left(),y=r.top();
@@ -47,7 +48,7 @@ void Overlay::paintEvent(QPaintEvent *){
         if(overlaps(label)){for(int n=1;n<=3;++n){auto next=label.translated(scroll?-n*(tw+2):n*(tw+2),0);if(r.contains(next)&&!overlaps(next)){label=next;break;}}}
         labels.append(label);QColor color=scroll?cfg.scrollColor:cfg.clickColor;
         p.setBrush(color);p.setPen(QPen(QColor("#202020"),1));p.drawRoundedRect(label,3,3);
-        double baseline=label.y()+(label.height()-fm.height())/2+fm.ascent(),cursor=label.x()+(label.width()-fm.horizontalAdvance(text))/2;
+        double baseline=label.y()+cfg.paddingY+1-inkBounds.top(),cursor=label.x()+cfg.paddingX+1-inkBounds.left();
         for(int i=0;i<text.size();++i){QColor ink("#101010");if(i<prefix.size())ink.setAlphaF(cfg.matchedOpacity);p.setPen(ink);p.drawText(QPointF(cursor,baseline),QString(text[i]));cursor+=fm.horizontalAdvance(text[i]);}
     }
     if(!status.isEmpty()){
