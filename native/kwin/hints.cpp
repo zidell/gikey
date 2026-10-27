@@ -32,18 +32,19 @@ class Hints : public QObject, public InputEventFilter {
     static auto now(){return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch());}
     bool locked() const {return waylandServer() && waylandServer()->isScreenLocked();}
     bool live() const {return enabled && lease.isValid() && lease.elapsed()<2000 && !locked();}
+    void diagnostic(QString name,QJsonObject fields={}){Q_EMIT Diagnostic(name,QString::fromUtf8(QJsonDocument(fields).toJson(QJsonDocument::Compact)));}
     void event(QString type, QString key=""){if(events.size()<128){events.append(QJsonObject{{"type",type},{"key",key}});Q_EMIT Event(type,key);}else cancel();}
     QJsonObject window() const {
         auto w=workspace()->activeWindow();if(!w)return {};
         auto g=w->frameGeometry(),c=w->clientGeometry();
         bool popup=false;
         for(auto p:workspace()->stackingOrder())if(p!=w && p->isShown() && p->isOnCurrentDesktop() && p->isOnCurrentActivity() && p->transientFor()==w)popup=true;
-        return {{"id",w->internalId().toString()},{"pid",int(w->pid())}, {"title",w->caption()},
+        return {{"id",w->internalId().toString()},{"pid",int(w->pid())},{"app",w->resourceClass()}, {"title",w->caption()},
             {"box",QJsonArray{g.x(),g.y(),g.width(),g.height()}},
             {"clientBox",QJsonArray{c.x(),c.y(),c.width(),c.height()}},{"popup",popup}};
     }
     QString identity() const {auto w=window();w.remove("title");return QString::fromUtf8(QJsonDocument(w).toJson(QJsonDocument::Compact));}
-    void cancel(QString reason=""){if(mode){mode=0;events=QJsonArray{QJsonObject{{"type","cancel"}}};Q_EMIT Event("cancel",reason);}expected.clear();taps.reset();}
+    void cancel(QString reason=""){if(mode){diagnostic("input.cancel",{{"reason",reason},{"previous_mode",mode}});mode=0;events=QJsonArray{QJsonObject{{"type","cancel"}}};Q_EMIT Event("cancel",reason);}expected.clear();taps.reset();}
     QString letter(uint scan) const {
         switch(scan){
 #define K(code, text) case KEY_##code:return text;
@@ -69,7 +70,7 @@ public:
             if(up)swallowed.remove(scan);
             return true;
         }
-        if(!live()){cancel();return false;}
+        if(!live()){if(scan==KEY_LEFTCTRL||scan==KEY_RIGHTCTRL)diagnostic("trigger.rejected",{{"reason","adapter_not_live"},{"enabled",enabled},{"locked",locked()},{"lease_ms",lease.isValid()?lease.elapsed():-1}});cancel();return false;}
         if(mode==1){ // Escape belongs to hint mode even while recognition is pending.
             if(e->key==Qt::Key_Escape){
                 if(down){swallowed.insert(scan);cancel("escape");}
@@ -80,7 +81,7 @@ public:
         if(mode>=2){
             if(down){
                 swallowed.insert(scan);
-                if(e->key==Qt::Key_Escape){cancel();}
+                if(e->key==Qt::Key_Escape){cancel("escape");}
                 else if(e->key==Qt::Key_Backspace)event("key","backspace");
                 else {auto s=letter(scan);if(!s.isEmpty())event("key",s);else cancel();}
             }
@@ -88,29 +89,34 @@ public:
         }
         bool otherHeld=false;
         for(auto k:input()->keyboard()->pressedKeys())if(k!=scan)otherHeld=true;
-        if(taps.key(scan,down,up,otherHeld,clock.elapsed())){
+        auto held=taps.pressedAt>=0?clock.elapsed()-taps.pressedAt:-1;auto gap=clock.elapsed()-taps.last;bool chord=taps.chord;
+        bool triggered=taps.key(scan,down,up,otherHeld,clock.elapsed());
+        if((scan==KEY_LEFTCTRL||scan==KEY_RIGHTCTRL)&&(down||up))diagnostic("trigger.modifier",{{"scan",int(scan)},{"down",down},{"up",up},{"other_held",otherHeld},{"chord",chord},{"held_ms",held},{"gap_ms",gap},{"tap_limit_ms",taps.interval},{"hold_limit_ms",taps.hold},{"accepted",triggered}});
+        if(triggered){
             expected=identity();
-            if(!window().isEmpty()&&!window()["popup"].toBool()){mode=1;event("trigger");}
+            if(!window().isEmpty()&&!window()["popup"].toBool()){mode=1;diagnostic("trigger.accepted",{{"target_pid",window()["pid"]},{"window_id",window()["id"]}});event("trigger");}
+            else diagnostic("trigger.rejected",{{"reason","no_window_or_popup"}});
         }
         return false; // Preserve every Ctrl press/release and every ordinary chord.
     }
     bool pointerMotion(PointerMotionEvent *) override {if(!injecting&&mode)cancel("pointer-motion");return false;}
-    bool pointerButton(PointerButtonEvent *) override {if(!injecting){taps.reset();cancel();}return false;}
-    bool pointerAxis(PointerAxisEvent *) override {if(!injecting){taps.reset();cancel();}return false;}
-    bool touchDown(TouchDownEvent *) override {cancel();return false;}
+    bool pointerButton(PointerButtonEvent *) override {if(!injecting){taps.reset();cancel("pointer-button");}return false;}
+    bool pointerAxis(PointerAxisEvent *) override {if(!injecting){taps.reset();cancel("pointer-scroll");}return false;}
+    bool touchDown(TouchDownEvent *) override {cancel("touch");return false;}
 Q_SIGNALS:
     void Event(QString type,QString key);
+    void Diagnostic(QString event,QString fields);
 public Q_SLOTS:
     bool IsLive(){return live();}
     void Heartbeat(){lease.restart();events=QJsonArray{};}
     bool Configure(int tapMs,int holdMs,QString ctrlSide){
         if(tapMs<100||tapMs>1000||holdMs<50||holdMs>1000)return false;
         taps.interval=tapMs;taps.hold=holdMs;taps.side=ctrlSide=="left"?1:ctrlSide=="right"?2:0;
-        taps.reset();enabled=true;lease.start();return true;
+        taps.reset();enabled=true;lease.start();diagnostic("input.configured",{{"tap_ms",tapMs},{"hold_ms",holdMs},{"side",ctrlSide}});return true;
     }
     QString Poll(){lease.restart();auto result=events;events=QJsonArray{};return QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Compact));}
     QString Snapshot(){return QString::fromUtf8(QJsonDocument(window()).toJson(QJsonDocument::Compact));}
-    bool Ready(){if(mode!=1||!live()||expected!=identity())return false;mode=2;return true;}
+    bool Ready(){if(mode!=1||!live()||expected!=identity()){diagnostic("input.ready_rejected",{{"mode",mode},{"live",live()},{"same_window",expected==identity()}});return false;}mode=2;diagnostic("input.mode_ready");return true;}
     void Cancel(){cancel();}
     void Disable(){enabled=false;cancel();}
     bool Act(double x,double y,int wheel){

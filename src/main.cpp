@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "app.h"
+#include "logging.h"
 #include "desktop.h"
 #include "settings.h"
 #include "accessibility.h"
@@ -48,6 +49,7 @@ int main(int argc,char **argv){
     std::unique_ptr<QCoreApplication> app;
     if(headless)app=std::make_unique<QCoreApplication>(argc,argv);else app=std::make_unique<QApplication>(argc,argv);
     app->setApplicationName("gikey");
+    initializeLogging(headless?"command":isFixture?"fixture":preview?"preview":"app");
     QCommandLineParser args;args.setApplicationDescription("Gikey · C++ / Qt · Desktop keyboard hints");args.addHelpOption();
     QString defaultConfig=QStringLiteral(GIKEY_SOURCE_DIR)+"/config.toml";
     QString packaged=QCoreApplication::applicationDirPath()+"/config.toml";
@@ -64,12 +66,13 @@ int main(int argc,char **argv){
         QString configPath=args.value("config");
         if(!args.isSet("config")&&(!QFileInfo::exists(QDir::currentPath()+"/config.toml")||QFileInfo(configPath).canonicalFilePath()==QFileInfo(packaged).canonicalFilePath()))configPath=writableDefaultConfig(defaultConfig);
         auto cfg=Config::load(configPath);
+        logEvent("config.loaded",{{"path",configPath},{"trigger",cfg.triggerLabel},{"tap_ms",cfg.tapMs},{"hold_ms",cfg.holdMs},{"timeout_ms",cfg.timeoutMs}});
         if(args.isSet("check-config")){printJson({{"valid",true},{"alphabet",cfg.alphabet},{"trigger",cfg.triggerLabel=="Cmd"?"double_cmd":"double_ctrl"}});return 0;}
-        if(args.isSet("doctor")){auto info=nativeDiagnostics();info["runtime"]="C++20 / Qt "+QString(qVersion());info["config"]=configPath;printJson(info);return 0;}
+        if(args.isSet("doctor")){auto info=nativeDiagnostics();info["runtime"]="C++20 / Qt "+QString(qVersion());info["config"]=configPath;info["logs"]=logDirectory();printJson(info);return 0;}
         if(args.isSet("probe")){
             Backend backend(cfg,true);QProcess process;process.setProgram(QCoreApplication::applicationFilePath());process.setArguments({"--worker"});process.start();require(process.waitForStarted(3000),"작업 프로세스 시작 실패");
             QByteArray data;auto line=[&](){QElapsedTimer t;t.start();while(!data.contains('\n')){require(t.elapsed()<5000,"작업 프로세스 응답 시간 초과");process.waitForReadyRead(100);data+=process.readAllStandardOutput();if(process.state()==QProcess::NotRunning)throw std::runtime_error(process.readAllStandardError().toStdString());}auto n=data.indexOf('\n');auto value=QJsonDocument::fromJson(data.left(n)).object();data.remove(0,n+1);return value;};
-            require(line()["ready"].toBool(),"작업 프로세스 초기화 실패");process.write(QJsonDocument(QJsonObject{{"window",backend.snapshot()},{"budget_ms",cfg.timeoutMs}}).toJson(QJsonDocument::Compact)+'\n');auto result=line();printJson(result);process.closeWriteChannel();if(!process.waitForFinished(1000)){process.kill();process.waitForFinished();}return result.contains("error")?1:0;
+            require(line()["ready"].toBool(),"작업 프로세스 초기화 실패");process.write(QJsonDocument(QJsonObject{{"request_id",QString("probe-%1").arg(QCoreApplication::applicationPid())},{"window",backend.snapshot()},{"budget_ms",cfg.timeoutMs}}).toJson(QJsonDocument::Compact)+'\n');auto result=line();printJson(result);process.closeWriteChannel();if(!process.waitForFinished(1000)){process.kill();process.waitForFinished();}return result.contains("error")?1:0;
         }
         auto qt=static_cast<QApplication*>(app.get());
         if(isFixture){auto window=fixture();QObject::connect(qt,&QApplication::aboutToQuit,window,&QWidget::deleteLater);return qt->exec();}
@@ -86,7 +89,7 @@ int main(int argc,char **argv){
         SingleInstance instance;require(instance.acquire(args.isSet("replace")),"Gikey가 이미 실행 중입니다. 트레이·메뉴바를 확인하세요.");
         if(startAtLoginEnabled())setStartAtLogin(true,configPath);
         App runtime(cfg,configPath);return qt->exec();
-    }catch(const std::exception &e){fprintf(stderr,"Gikey: %s\n",e.what());
+    }catch(const std::exception &e){logEvent("process.failure",{{"error",QString::fromUtf8(e.what())}},"error");fprintf(stderr,"Gikey: %s\n",e.what());
 #if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
         if(!headless&&!preview&&!isFixture&&!isProbe)QMessageBox::critical(nullptr,"Gikey",QString::fromUtf8(e.what()));
 #endif

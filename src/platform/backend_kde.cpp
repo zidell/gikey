@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "backend.h"
+#include "logging.h"
+#include "native.h"
 #include "kde_bridge.h"
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -18,6 +20,7 @@ KdeBridge::KdeBridge(const Config &cfg,bool readOnly){
     require(QDir().mkpath(cache),"캐시 디렉터리 생성 실패");
     QLockFile initialization(cache+"/adapter-init.lock");
     require(initialization.tryLock(5000),"다른 프로세스가 KWin 어댑터를 준비 중입니다");
+    if(!readOnly){auto status=nativeDiagnostics();logEvent("accessibility.service_status",status);if(status["accessibilityBusAvailable"].toBool()&&!status["accessibilityEnabled"].toBool())openNativePermissionSettings("accessibility");}
     auto bus=QDBusConnection::sessionBus();
     auto existing=std::make_unique<QDBusInterface>("org.kde.KWin","/Gikey","org.gikey.Input",bus);
     QDBusReply<QString> snap=existing->call("Snapshot");
@@ -64,9 +67,12 @@ QJsonObject KdeBridge::snapshot(){return QJsonDocument::fromJson(call<QString>("
 
 struct Backend::Private : KdeBridge {using KdeBridge::KdeBridge;};
 Backend::Backend(const Config &cfg,bool readOnly):d(std::make_unique<Private>(cfg,readOnly)){
-    if(!readOnly)require(QDBusConnection::sessionBus().connect("org.kde.KWin","/Gikey","org.gikey.Input","Event",this,SLOT(relay(QString,QString))),"KWin 이벤트 연결 실패");
+    if(!readOnly){
+        QDBusConnection::sessionBus().connect("org.kde.KWin","/Gikey","org.gikey.Input","Diagnostic",this,SLOT(relayDiagnostic(QString,QString)));
+        require(QDBusConnection::sessionBus().connect("org.kde.KWin","/Gikey","org.gikey.Input","Event",this,SLOT(relay(QString,QString))),"KWin 이벤트 연결 실패");
+    }
 }
-Backend::~Backend(){QDBusConnection::sessionBus().disconnect("org.kde.KWin","/Gikey","org.gikey.Input","Event",this,SLOT(relay(QString,QString)));}
+Backend::~Backend(){QDBusConnection::sessionBus().disconnect("org.kde.KWin","/Gikey","org.gikey.Input","Diagnostic",this,SLOT(relayDiagnostic(QString,QString)));QDBusConnection::sessionBus().disconnect("org.kde.KWin","/Gikey","org.gikey.Input","Event",this,SLOT(relay(QString,QString)));}
 QJsonObject Backend::snapshot(){return d->snapshot();}
 bool Backend::ready(){return d->call<bool>("Ready");}
 bool Backend::act(const QPointF &p,int wheel){return d->call<bool>("Act",p.x(),p.y(),wheel);}

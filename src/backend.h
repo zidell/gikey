@@ -2,6 +2,7 @@
 #pragma once
 #include "core.h"
 #include <QObject>
+#include <QJsonDocument>
 #include <memory>
 class Backend:public QObject {
     Q_OBJECT
@@ -17,6 +18,8 @@ public:
     void heartbeat();
 Q_SIGNALS:
     void inputEvent(QString type,QString key);
+    void diagnostic(QString event,QJsonObject fields);
 private Q_SLOTS:
+    void relayDiagnostic(QString event,QString fields){Q_EMIT diagnostic(event,QJsonDocument::fromJson(fields.toUtf8()).object());}
     void relay(QString type,QString key){Q_EMIT inputEvent(type,key);}
 };

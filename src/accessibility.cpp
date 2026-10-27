@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "accessibility.h"
+#include "logging.h"
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QFile>
@@ -36,24 +37,32 @@ struct Accessibility::Private {
     QPointF offset;
     QElapsedTimer timer;
     int budget=1000,visited=0;
-    void check(){require(timer.elapsed()<budget&&visited<5000,"접근성 조회 제한에 도달했습니다");}
+    QJsonObject diagnostics;QString errorCode="accessibility_query_failed";
+    void check(){if(timer.elapsed()>=budget){errorCode="accessibility_query_timeout";throw std::runtime_error("접근성 조회 시간 제한에 도달했습니다");}if(visited>=5000){errorCode="accessibility_tree_limit";throw std::runtime_error("접근성 트리 조회 제한에 도달했습니다");}}
     void prepare(const QJsonObject &window){
-        QVector<Ref<AtspiAccessible>> roots;
+        QVector<Ref<AtspiAccessible>> roots;int matchedApps=0;QJsonArray applications;
         for(int i=0,n=childCount(desktop.get());i<n;++i){check();auto app=child(desktop.get(),i);if(!app)continue;
             auto pid=checked([&](GError **e){return atspi_accessible_get_process_id(app.get(),e);});
+            applications.append(QJsonObject{{"pid",int(pid)}});
             if(int(pid)!=window["pid"].toInt())continue;
+            ++matchedApps;
             atspi_accessible_clear_cache(app.get());
             for(int j=0,nc=childCount(app.get());j<std::min(nc,100);++j){check();auto r=child(app.get(),j);if(!r)continue;auto s=owned(atspi_accessible_get_state_set(r.get()));
                 if(state(s.get(),ATSPI_STATE_ACTIVE)&&state(s.get(),ATSPI_STATE_SHOWING))roots.append(r);
             }
         }
-        require(roots.size()==1,QString("활성 접근성 창을 확정하지 못했습니다 (%1개)").arg(roots.size()));root=roots[0];
+        diagnostics={{"target_pid",window["pid"]},{"registered_processes",applications},{"matched_apps",matchedApps},{"active_roots",roots.size()}};
+        logEvent("atspi.root_selection",diagnostics,roots.size()==1?"debug":"warning");
+        if(matchedApps==0){errorCode="a11y_app_not_registered";throw std::runtime_error("현재 앱이 접근성 서비스에 등록되어 있지 않습니다");}
+        if(roots.isEmpty()){errorCode="a11y_window_not_exposed";throw std::runtime_error("현재 앱에서 활성 접근성 창을 찾지 못했습니다");}
+        errorCode="a11y_window_ambiguous";require(roots.size()==1,QString("활성 접근성 창이 여러 개입니다 (%1개)").arg(roots.size()));root=roots[0];
         auto comp=owned(atspi_accessible_get_component_iface(root.get()));require(bool(comp),"활성 창의 접근성 좌표가 없습니다");auto r=bounds(comp.get());
         QRectF match;for(auto key:{"clientBox","box"}){auto b=rectFromJson(window[key]);if(std::abs(b.width()-r.width())<=3&&std::abs(b.height()-r.height())<=3){match=b;break;}}
+        diagnostics["accessible_root_box"]=rectToJson(r);errorCode="a11y_geometry_mismatch";
         require(!match.isEmpty(),"접근성 좌표와 활성 창 배율이 일치하지 않습니다");offset=match.topLeft()-r.topLeft();
     }
     QJsonObject collect(const QJsonObject &window){
-        prepare(window);nodes.clear();QVector<Target> targets,bars;QHash<QString,Target> containers,scrolls;QSet<QString> evidence;
+        prepare(window);errorCode="accessibility_query_failed";nodes.clear();QVector<Target> targets,bars;QHash<QString,Target> containers,scrolls;QSet<QString> evidence;
         const QSet<QString> clicks={"push button","button","toggle button","check box","radio button","entry","password text","link","combo box","menu item","check menu item","radio menu item","page tab","spin button"};
         const QSet<QString> scrollRoles={"scroll pane","document web","document frame","document text","viewport"};
         struct Pending {Ref<AtspiAccessible> node;QStringList ancestors,scrollAncestors;int depth;QRectF clip;};
@@ -113,8 +122,8 @@ Accessibility::Accessibility():d(std::make_unique<Private>()){
 }
 Accessibility::~Accessibility()=default;
 QJsonObject Accessibility::request(const QJsonObject &request){
-    try{d->timer.start();d->visited=0;d->budget=request["budget_ms"].toInt(1000);auto w=request["window"].toObject();
+    try{d->timer.start();d->visited=0;d->diagnostics={};d->errorCode=request.contains("wanted")?"target_validation_failed":"accessibility_query_failed";d->budget=request["budget_ms"].toInt(1000);auto w=request["window"].toObject();
         require(!rectFromJson(w["clientBox"]).isEmpty(),"활성 창 영역이 없습니다");
         if(request.contains("wanted"))return d->validate(w,Target::fromJson(request["wanted"].toObject()));return d->collect(w);
-    }catch(const std::exception &e){return {{"error",QString::fromUtf8(e.what())}};}
+    }catch(const std::exception &e){return {{"error",QString::fromUtf8(e.what())},{"error_code",d->errorCode},{"diagnostics",d->diagnostics},{"query_ms",d->timer.elapsed()},{"visited",d->visited}};}
 }

@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "accessibility.h"
+#include "logging.h"
 #include <QCoreApplication>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QMetaObject>
 #include <thread>
 #include <iostream>
 int workerMain(int argc,char **argv){
-    QCoreApplication app(argc,argv);
+    QCoreApplication app(argc,argv);app.setApplicationName("gikey");initializeLogging("worker");
     try{
         Accessibility reader;
         auto send=[](const QJsonObject &o){auto data=QJsonDocument(o).toJson(QJsonDocument::Compact);std::cout.write(data.constData(),data.size());std::cout<<'\n'<<std::flush;};
@@ -14,10 +16,15 @@ int workerMain(int argc,char **argv){
             std::string line;
             while(std::getline(std::cin,line)){
                 if(line.size()>1024*1024)break;auto data=QByteArray::fromStdString(line);
-                QMetaObject::invokeMethod(&app,[&,data]{QJsonParseError error;auto doc=QJsonDocument::fromJson(data,&error);if(error.error!=QJsonParseError::NoError){send({{"error","Invalid request JSON"}});return;}send(reader.request(doc.object()));},Qt::QueuedConnection);
+                QMetaObject::invokeMethod(&app,[&,data]{QJsonParseError error;auto doc=QJsonDocument::fromJson(data,&error);if(error.error!=QJsonParseError::NoError){send({{"error","Invalid request JSON"}});return;}auto request=doc.object();auto id=request["request_id"].toString();auto operation=request.contains("wanted")?"validate":"collect";
+                    logEvent("accessibility.request",{{"request_id",id},{"operation",operation},{"window",logWindow(request["window"].toObject())},{"budget_ms",request["budget_ms"]}});
+                    auto result=reader.request(request);result["request_id"]=id;
+                    QJsonObject details{{"request_id",id},{"operation",operation},{"query_ms",result["query_ms"]},{"visited",result["visited"]},{"targets",result["targets"].toArray().size()}};
+                    for(auto key:{"error","error_code","diagnostics"})if(result.contains(key))details[key]=result[key];
+                    logEvent("accessibility.result",details,result.contains("error")?"error":"info");send(result);},Qt::QueuedConnection);
             }
             QMetaObject::invokeMethod(&app,&QCoreApplication::quit,Qt::QueuedConnection);
         });
         send({{"ready",true}});int result=app.exec();input.join();return result;
-    }catch(const std::exception &e){std::cerr<<"Accessibility: "<<e.what()<<'\n';return 1;}
+    }catch(const std::exception &e){logEvent("worker.failure",{{"error",QString::fromUtf8(e.what())}},"error");std::cerr<<"Accessibility: "<<e.what()<<'\n';return 1;}
 }

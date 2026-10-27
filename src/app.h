@@ -28,7 +28,10 @@ class App:public QObject {
     QByteArray buffer;
     QJsonObject window;
     QVector<Target> targets;
-    QString prefix;
+    QString prefix,currentRequestId;
+    quint64 requestSequence=0,noticeGeneration=0;
+    bool noticeVisible=false;
+    void showNotice(const QString &message);
     std::optional<Target> selected,wanted;
     bool busy=false,workerReady=false,closing=false;
     int scrollDirection=0;
