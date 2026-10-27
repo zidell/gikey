@@ -61,7 +61,7 @@ int main(int argc,char **argv){
     args.addOption({"render-demo","Render a sample image without input hooks","path"});args.addOption({"render-settings","Render settings UI without input hooks","path"});args.addOption({"demo-prefix","Matched prefix for preview","text"});args.process(*app);
     try{
         QString configPath=args.value("config");
-        if(!args.isSet("config")&&!QFileInfo::exists(QDir::currentPath()+"/config.toml"))configPath=writableDefaultConfig(defaultConfig);
+        if(!args.isSet("config")&&(!QFileInfo::exists(QDir::currentPath()+"/config.toml")||QFileInfo(configPath).canonicalFilePath()==QFileInfo(packaged).canonicalFilePath()))configPath=writableDefaultConfig(defaultConfig);
         auto cfg=Config::load(configPath);
         if(args.isSet("check-config")){printJson({{"valid",true},{"alphabet",cfg.alphabet},{"trigger",cfg.triggerLabel=="Cmd"?"double_cmd":"double_ctrl"}});return 0;}
         if(args.isSet("doctor")){auto info=nativeDiagnostics();info["runtime"]="C++20 / Qt "+QString(qVersion());info["config"]=configPath;printJson(info);return 0;}
