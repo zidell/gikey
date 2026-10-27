@@ -65,7 +65,7 @@ void App::receive(){
     buffer+=worker.readAllStandardOutput();
     while(buffer.contains('\n')){
         auto n=buffer.indexOf('\n');auto line=buffer.left(n);buffer.remove(0,n+1);auto data=QJsonDocument::fromJson(line).object();
-        if(data["ready"].toBool()){workerReady=true;continue;}
+        if(data["ready"].toBool()){workerReady=true;report("준비 · "+cfg.triggerLabel+" 두 번 탭");continue;}
         if(!busy)continue;busy=false;timeout.stop();
         try{
             require(!data.isEmpty(),"접근성 응답 형식 오류");require(!data.contains("error"),data["error"].toString());
@@ -107,7 +107,7 @@ void App::initializeBackend(){
     try{
         backend=std::make_unique<Backend>(cfg);connect(backend.get(),&Backend::inputEvent,this,&App::inputEvent);
         for(auto screen:QApplication::screens())overlays.push_back(std::make_unique<Overlay>(screen,cfg));
-        startWorker();report("준비 · "+cfg.triggerLabel+" 두 번 탭");
+        startWorker();report("접근성 초기화 중…");
     }catch(const std::exception &e){backend.reset();overlays.clear();report(QString::fromUtf8(e.what()));QMessageBox::warning(nullptr,"Gikey 시작 안내",QString::fromUtf8(e.what()));}
 }
 void App::resetEngine(){

@@ -34,7 +34,8 @@ struct Accessibility::Private {
     ComPtr<IUIAutomationCondition> condition;
     ComPtr<IUIAutomationTreeWalker> walker;
     ComPtr<IUIAutomationElement> root;
-    QHash<QString,ComPtr<IUIAutomationElement>> nodes;
+    struct Stored {ComPtr<IUIAutomationElement> element;CONTROLTYPEID type;};
+    QHash<QString,Stored> nodes;
     HWND observed=nullptr;
     QElapsedTimer timer;
     int budget=1000,visited=0;
@@ -64,7 +65,7 @@ struct Accessibility::Private {
             bool clickable=semantic!="container"&&semantic!="scroll bar";
             if(!clickable&&semantic=="container")clickable=propertyBool(node.Get(),UIA_IsInvokePatternAvailablePropertyId);
             if(enabled&&!raw.isEmpty()&&clip.width()>=3&&clip.height()>=3&&(clickable||scroll)){
-                Target t;t.id=id;t.role=clickable?(semantic=="container"?"button":semantic):"scroll pane";t.name=name(node.Get(),true);t.ancestors=item.ancestors;t.box=nativeToLogical(clip,w["displays"].toArray());nodes.insert(id,node);
+                Target t;t.id=id;t.role=clickable?(semantic=="container"?"button":semantic):"scroll pane";t.name=name(node.Get(),true);t.ancestors=item.ancestors;t.box=nativeToLogical(clip,w["displays"].toArray());nodes.insert(id,{node,type});
                 if(clickable)targets.append(t);
                 if(scroll){t.kind="scroll";t.role=semantic;targets.append(t);}
             }
@@ -74,10 +75,10 @@ struct Accessibility::Private {
         foreground(w);QJsonArray out;for(auto &t:targets)out.append(t.json());return {{"targets",out},{"visited",visited},{"query_ms",timer.elapsed()}};
     }
     QJsonObject validate(const QJsonObject &w,const Target &wanted){
-        foreground(w);require(observed==GetForegroundWindow()&&nodes.contains(wanted.id),"대상 캐시가 없습니다");auto node=nodes[wanted.id];auto current=node;
+        foreground(w);require(observed==GetForegroundWindow()&&nodes.contains(wanted.id),"대상 캐시가 없습니다");auto stored=nodes[wanted.id];auto node=stored.element;auto current=node;
         auto clip=rectFromJson(w["nativeClientBox"]);QRectF native;int depth=0;bool reached=false;
         while(current){check();BOOL enabled=FALSE,offscreen=FALSE;RECT bounds{};checked(current->get_CurrentIsEnabled(&enabled),"Enabled");checked(current->get_CurrentIsOffscreen(&offscreen),"Offscreen");require(!offscreen,"대상이 화면 밖에 있습니다");checked(current->get_CurrentBoundingRectangle(&bounds),"Bounds");auto r=rect(bounds);
-            if(depth==0){require(enabled&&name(current.Get(),false)==wanted.name&&runtimeId(current.Get())==wanted.id,"대상이 변경되었습니다");native=r;}
+            if(depth==0){CONTROLTYPEID type=0;checked(current->get_CurrentControlType(&type),"ControlType");require(enabled&&type==stored.type&&name(current.Get(),false)==wanted.name&&runtimeId(current.Get())==wanted.id,"대상이 변경되었습니다");native=r;}
             if(!r.isEmpty())clip=clipToViewport(r,clip);require(!clip.isEmpty(),"대상이 viewport 밖에 있습니다");
             BOOL same=FALSE;checked(automation->CompareElements(current.Get(),root.Get(),&same),"CompareElements");if(same){reached=true;break;}
             ComPtr<IUIAutomationElement> parent;checked(walker->GetParentElement(current.Get(),&parent),"Parent");current=parent;require(++depth<=40,"대상 부모 조회 제한");
