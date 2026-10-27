@@ -1,5 +1,41 @@
 # 검증 기록
 
+## v0.3 · Gikey · 세 OS 어댑터와 설정 GUI
+
+2026-10-27, 커밋 `c56ebdb`. [성공한 Desktop builds CI](https://github.com/zidell/gikey/actions/runs/40525269855).
+
+| 환경 | 빌드·자동 테스트 | 개발 패키지 |
+|---|---|---|
+| Linux KDE Wayland / KWin 6.6.6 / Qt 6.10.2 | 로컬 빌드 + 테스트 5개 통과 | 로컬 트레이 앱 실행·작업 프로세스 준비 확인 |
+| macOS 14 CI / Qt 6.8.3 | 빌드 + 테스트 5개 통과 | macdeployqt와 ad-hoc 서명 후 앱 ZIP 생성 |
+| Windows Server 2022 CI / MSVC 2022 / Qt 6.8.3 | 빌드 + 테스트 5개 통과 | windeployqt로 실행 파일·Qt 의존성 패키징 |
+
+테스트는 core / worker / input / overlay / settings 다섯 묶음이다.
+
+- 설정 검증, 고유 힌트 배정, 중첩 정리와 viewport 경계.
+- TOML 저장·재로드, 사용자 정의 키 유지, 잘못된 설정 저장 시 원본 보존.
+- 실제 네이티브 작업 프로세스 초기화·JSON 요청/오류 응답·EOF 정상 종료. Windows UI Automation MTA 초기화도 이 경로에서 실행됨.
+- Ctrl/Cmd를 정규화한 입력 상태 머신, 인식 중 Esc, 취소 뒤 key-up 소비, 창 변경, lease 만료.
+- Windows 물리↔논리 좌표 변환, 서로 다른 배율과 음수 모니터 원점.
+- 좌상단/우상단 힌트, 스크롤 전체 테두리, 접두 문자 투명도, 표면을 유지한 취소.
+- 설정 GUI에서 값 변경→저장→TOML 재로드. 자동 실행 체크는 변경하지 않아 테스트가 OS의 로그인 설정을 쓰지 않음.
+- 설정 창을 offscreen 렌더링하고 시각적으로 확인.
+
+개발 빌드: [macOS](https://github.com/zidell/gikey/actions/runs/40525269855/artifacts/12744700608), [Windows](https://github.com/zidell/gikey/actions/runs/40525269855/artifacts/12744630650). CI runner 아키텍처 기준의 개발 빌드이며 정식 서명·공증·설치 프로그램은 아니다. 필요하면 각 기기에서 직접 빌드한다.
+
+### 아직 실기에서 확인해야 하는 것
+
+macOS·Windows에서 **물리 modifier 두 번 탭 → 실제 앱 후보 표시 → 클릭/스크롤** 전체 흐름, 권한 승인 화면의 이동·반영, 리매핑·입력기·여러 배율·팝업·모달·보안 입력, 그리고 자동 실행 등록 후 다음 로그인 동작은 최종 수동 검증 대상이다. CI 통과는 이 검증을 대신하지 않는다.
+
+- [macOS 최종 테스트](docs/macos.md)
+- [Windows 최종 테스트](docs/windows.md)
+
+자동 실행은 체크할 때만 현재 사용자에게 등록하며, 이 작업 과정에서는 실제 사용자 로그인 자동 실행을 켜지 않았다. macOS 권한이 없으면 안내와 설정 버튼을 제공하고 메뉴바에 남는다. Windows 일반 창과 KDE 경로에는 같은 종류의 승인 화면을 만들지 않는다.
+
+Linux는 새 이름의 앱·KWin 어댑터·상주 작업 프로세스를 시작해 준비 상태까지 확인했다. 데스크 스킬 패널은 사용자의 요청 이후 다시 띄우지 않았다. 실제 Linux 키 입력 전체 흐름의 수동 확인도 이전 기록과 구분해야 한다.
+
+---
+
 2026-10-27 · Linux KDE Wayland · KWin 6.6.6 · Qt 6.10.2 · AT-SPI 2.60.4.
 
 ## C++ 전환 (v0.2)
