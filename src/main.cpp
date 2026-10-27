@@ -23,7 +23,7 @@
 #include <QFileInfo>
 #include <QMessageBox>
 #include <QStandardPaths>
-#include <QLockFile>
+#include "instance.h"
 static void printJson(const QJsonObject &o){auto data=QJsonDocument(o).toJson();fwrite(data.constData(),1,data.size(),stdout);fflush(stdout);}
 static void fixtureLog(const QJsonObject &o){QFile f(qEnvironmentVariable("GIKEY_FIXTURE_LOG",QDir::tempPath()+"/gikey-cpp-fixture.jsonl"));if(f.open(QIODevice::WriteOnly|QIODevice::Append))f.write(QJsonDocument(o).toJson(QJsonDocument::Compact)+'\n');}
 static QWidget *fixture(){
@@ -43,7 +43,7 @@ int main(int argc,char **argv){
     prepareNativeApplication();
     for(int i=1;i<argc;++i)if(QByteArray(argv[i])=="--worker")return workerMain(argc,argv);
     bool headless=false,preview=false,isFixture=false,isProbe=false;
-    for(int i=1;i<argc;++i){QByteArray a(argv[i]);if(a=="--doctor"||a=="--check-config"||a=="--help"||a=="-h")headless=true;if(a=="--demo"||a=="--render-demo"||a=="--render-settings")preview=true;if(a=="--fixture")isFixture=true;if(a=="--probe")isProbe=true;}
+    for(int i=1;i<argc;++i){QByteArray a(argv[i]);if(a=="--quit-running"||a=="--doctor"||a=="--check-config"||a=="--help"||a=="-h")headless=true;if(a=="--demo"||a=="--render-demo"||a=="--render-settings")preview=true;if(a=="--fixture")isFixture=true;if(a=="--probe")isProbe=true;}
     if(isFixture)qputenv("QT_LINUX_ACCESSIBILITY_ALWAYS_ON","1");
     std::unique_ptr<QCoreApplication> app;
     if(headless)app=std::make_unique<QCoreApplication>(argc,argv);else app=std::make_unique<QApplication>(argc,argv);
@@ -57,9 +57,10 @@ int main(int argc,char **argv){
     if(QFileInfo::exists(packaged))defaultConfig=packaged;
     if(QFileInfo::exists(QDir::currentPath()+"/config.toml"))defaultConfig=QDir::currentPath()+"/config.toml";
     args.addOption({"config","TOML configuration","path",defaultConfig});
-    for(auto name:{"doctor","probe","demo","fixture","check-config"})args.addOption({name,QString(name)+" mode"});
+    for(auto name:{"doctor","probe","demo","fixture","check-config","replace","quit-running"})args.addOption({name,QString(name)+" mode"});
     args.addOption({"render-demo","Render a sample image without input hooks","path"});args.addOption({"render-settings","Render settings UI without input hooks","path"});args.addOption({"demo-prefix","Matched prefix for preview","text"});args.process(*app);
     try{
+        if(args.isSet("quit-running")){SingleInstance stopper;stopper.acquire(true);return 0;}
         QString configPath=args.value("config");
         if(!args.isSet("config")&&(!QFileInfo::exists(QDir::currentPath()+"/config.toml")||QFileInfo(configPath).canonicalFilePath()==QFileInfo(packaged).canonicalFilePath()))configPath=writableDefaultConfig(defaultConfig);
         auto cfg=Config::load(configPath);
@@ -82,8 +83,8 @@ int main(int argc,char **argv){
             if(args.isSet("render-demo")){require(overlay.grab().save(args.value("render-demo")),"이미지 저장 실패");return 0;}
             QTimer::singleShot(15000,qt,&QApplication::quit);return qt->exec();
         }
-        auto cache=QStandardPaths::writableLocation(QStandardPaths::CacheLocation);require(QDir().mkpath(cache),"실행 상태 폴더 생성 실패");QLockFile instance(cache+"/application.lock");
-        require(instance.tryLock(0),"Gikey가 이미 실행 중입니다. 트레이·메뉴바를 확인하세요.");
+        SingleInstance instance;require(instance.acquire(args.isSet("replace")),"Gikey가 이미 실행 중입니다. 트레이·메뉴바를 확인하세요.");
+        if(startAtLoginEnabled())setStartAtLogin(true,configPath);
         App runtime(cfg,configPath);return qt->exec();
     }catch(const std::exception &e){fprintf(stderr,"Gikey: %s\n",e.what());
 #if defined(Q_OS_MACOS) || defined(Q_OS_WIN)

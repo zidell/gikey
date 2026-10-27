@@ -6,15 +6,15 @@ Qt 환경이 설정된 Developer PowerShell에서:
 
 ```powershell
 $env:CMAKE_PREFIX_PATH = 'C:\Qt\6.8.3\msvc2022_64'
-.\run.ps1 -BuildOnly
-ctest --test-dir build -C Release --output-on-failure
-.\build\Release\gikey.exe
+.\run.ps1
+# 빌드만 하려면: .\run.ps1 -BuildOnly
+# 자동 테스트: ctest --test-dir build -C Release --output-on-failure
 # 진단 출력은 GUI subsystem 실행 파일이므로 파이프로 기다립니다.
 .\build\Release\gikey.exe --doctor | Out-Host
 .\build\Release\gikey.exe --fixture
 ```
 
-배포용 개발 폴더는 `windeployqt --release path\to\gikey.exe`로 Qt DLL·플러그인을 함께 준비합니다. CI 아티팩트는 이 작업을 수행하며 config.toml을 포함합니다. 파일을 분리하지 말고 폴더 전체로 옮기세요. 정식 설치 프로그램이나 코드 서명은 아직 포함하지 않습니다.
+배포용 개발 폴더는 `windeployqt --release path\to\gikey.exe`로 Qt DLL·플러그인을 함께 준비합니다. `run.ps1`은 이 작업을 수행하고 빌드·검증이 성공한 뒤 기존 앱을 정상 종료합니다. `%LOCALAPPDATA%\gikey\local-run`의 고정 실행 폴더를 갱신하고 재실행하므로 다음 빌드가 실행 중인 EXE를 덮어쓰지 않습니다. GitHub Actions는 사용하지 않습니다. 파일을 분리하지 말고 폴더 전체로 옮기세요. 정식 설치 프로그램이나 코드 서명은 아직 포함하지 않습니다.
 
 ## 권한과 한계
 

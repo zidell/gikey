@@ -22,7 +22,7 @@ cd ~/Sites/gikey
 
 - macOS: [설치·권한·최종 테스트](docs/macos.md), `./build-macos.sh` → `build/gikey.app`
 - Windows: [설치·권한·최종 테스트](docs/windows.md), `./run.ps1 -BuildOnly` → `build/Release/gikey.exe`
-- GitHub Actions의 **Desktop builds**는 macOS·Windows 컴파일과 공통 테스트를 실행하고 개발용 빌드를 아티팩트로 제공합니다. 정식 코드 서명·공증·설치 프로그램은 포함하지 않습니다.
+- 빌드·테스트는 각 로컬 OS에서 수행합니다. GitHub Actions 워크플로는 사용하지 않습니다. 기본 빌드 스크립트는 성공 후 기존 앱을 정상 종료하고 새 버전으로 재실행합니다. 실패하면 기존 앱을 유지합니다.
 
 필요한 의존성을 자동으로 시스템에 설치하지 않습니다. Linux는 CMake·컴파일러·Qt 6·KWin SDK·AT-SPI/GObject·LayerShellQt 개발 패키지가 필요합니다. Windows·macOS 빌드는 KWin·AT-SPI 패키지에 의존하지 않습니다. 실행에 Python은 필요하지 않습니다.
 
@@ -116,3 +116,13 @@ ctest --test-dir ~/.cache/gikey/cpp-build --output-on-failure
 ```
 
 `--probe`는 조회만 하며 전역 입력 훅을 활성화하지 않습니다. `--fixture`는 직접 조작할 수 있는 별도 테스트 창입니다. macOS·Windows의 실행 경로와 테스트 명령은 OS 문서를 따르세요.
+
+### 로컬 빌드 후 재실행
+
+- Linux: `./run.sh`
+- macOS: `./build-macos.sh` (빌드만: `./build-macos.sh --build-only`)
+- Windows: `.\run.ps1` (빌드만: `.\run.ps1 -BuildOnly`)
+
+진단·미리보기·테스트 창 명령은 현재 트레이 앱을 종료하지 않습니다. 재실행은 동일 사용자 전용 로컬 제어 채널로 정상 종료를 요청하며, 강제 종료하지 않습니다. 이 제어 채널이 없는 이전 버전은 최초 한 번 수동 종료가 필요합니다.
+
+Windows와 macOS는 빌드 폴더와 실행용 폴더를 분리합니다. 실행 중인 EXE/DLL 또는 앱 번들을 빌드 중에 덮어쓰지 않으며, macOS 실행 번들 경로도 일정하게 유지합니다. 로그인 자동 실행을 이미 켜둔 경우 새 실행 경로로 갱신하지만, 꺼져 있으면 켜지 않습니다.

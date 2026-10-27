@@ -11,4 +11,11 @@ if ! cmake --build "$gikey_build_dir" --parallel 2 > "$gikey_build_dir/build.log
     cat "$gikey_build_dir/build.log" >&2
     exit 1
 fi
-exec "$gikey_build_dir/gikey" "$@"
+# Diagnostics/previews must never replace the user's running tray app.
+for option in "$@"; do
+    case "$option" in
+        --quit-running|--doctor|--check-config|--probe|--fixture|--demo|--render-demo|--render-settings|--help|-h)
+            exec "$gikey_build_dir/gikey" "$@" ;;
+    esac
+done
+exec "$gikey_build_dir/gikey" --replace "$@"

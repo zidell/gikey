@@ -1,5 +1,16 @@
 # 검증 기록
 
+## 2026-10-28 · 로컬 빌드와 재실행으로 전환
+
+- GitHub Actions 워크플로 파일을 삭제하고 기존 워크플로를 비활성화했다. 이후 빌드는 각 로컬 OS에서 수행한다.
+- 기본 로컬 스크립트는 빌드 성공 후 동일 사용자 전용 로컬 IPC로 기존 앱의 정상 종료를 요청하고 재실행한다. 빌드 실패 시 기존 앱을 중단하지 않는다.
+- Windows·macOS는 빌드 산출물과 실행용 폴더를 분리하고 고정 실행 경로를 사용한다.
+- 기존 CI 기록은 아래에 과거 검증 이력으로만 남긴다. 현재 자동 빌드·아티팩트 배포 안내가 아니다.
+- Linux 로컬 테스트 6개 통과(core / instance / worker / input / overlay / settings).
+- 실패하는 가짜 빌드 명령을 주입한 스크립트 테스트에서 실행 중인 앱 PID가 유지됨을 확인.
+- 실제 `./run.sh` 재호출로 앱 PID 192218→192493 전환과 이전 프로세스 정상 종료, 새 앱의 접근성 준비 상태를 확인.
+- 새 로컬 IPC와 스크립트의 macOS·Windows 빌드·실기 확인은 해당 OS에서 진행해야 한다. 이 변경에는 GitHub Actions를 실행하지 않았다.
+
 ## v0.3 · Gikey · 세 OS 어댑터와 설정 GUI
 
 2026-10-27, 커밋 `c56ebdb`. [성공한 Desktop builds CI](https://github.com/zidell/gikey/actions/runs/40525269855).
@@ -21,7 +32,7 @@
 - 설정 GUI에서 값 변경→저장→TOML 재로드. 자동 실행 체크는 변경하지 않아 테스트가 OS의 로그인 설정을 쓰지 않음.
 - 설정 창을 offscreen 렌더링하고 시각적으로 확인.
 
-개발 빌드: [macOS](https://github.com/zidell/gikey/actions/runs/40525269855/artifacts/12744700608), [Windows](https://github.com/zidell/gikey/actions/runs/40525269855/artifacts/12744630650). CI runner 아키텍처 기준의 개발 빌드이며 정식 서명·공증·설치 프로그램은 아니다. 필요하면 각 기기에서 직접 빌드한다.
+과거 CI 빌드 기록: [macOS](https://github.com/zidell/gikey/actions/runs/40525269855/artifacts/12744700608), [Windows](https://github.com/zidell/gikey/actions/runs/40525269855/artifacts/12744630650). CI runner 아키텍처 기준의 개발 빌드이며 정식 서명·공증·설치 프로그램은 아니다. 필요하면 각 기기에서 직접 빌드한다.
 
 ### 아직 실기에서 확인해야 하는 것
 

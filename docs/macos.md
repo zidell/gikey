@@ -5,11 +5,11 @@ macOS 12 이상, Xcode Command Line Tools, CMake, Qt 6.5 이상이 필요합니�
 ```sh
 brew install cmake qt
 export CMAKE_PREFIX_PATH="$(brew --prefix qt)"
+export PATH="$(brew --prefix qt)/bin:$PATH"
 ./build-macos.sh
-open build/gikey.app
 ```
 
-CI는 Qt 6.8.3과 macOS runner로 컴파일·공통 테스트를 수행하고, Qt 프레임워크를 포함한 개발용 앱을 아티팩트로 만듭니다. 정식 Developer ID 서명·공증 빌드는 아닙니다. 실행은 Gatekeeper가 안내하는 사용자 승인 절차를 따르세요.
+각 Mac에서 로컬 빌드합니다. 스크립트는 빌드·Qt 배포·ad-hoc 서명이 성공한 뒤 기존 앱을 정상 종료하고 `~/Library/Caches/gikey/local-run/gikey.app`으로 복사해 재실행합니다. 빌드만 하려면 `./build-macos.sh --build-only`를 사용합니다. GitHub Actions는 사용하지 않습니다. 정식 Developer ID 서명·공증 빌드는 아니므로 실행은 Gatekeeper가 안내하는 사용자 승인 절차를 따르세요.
 
 ## 권한
 
