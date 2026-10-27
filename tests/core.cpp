@@ -32,6 +32,11 @@ int main(int argc,char **argv){
         check(cleanAndAssign({duplicate,close,tab},"qw").size()==2,"tab close lost or duplicate kept");
         auto outer=target("outer","button","Save",QRectF(0,0,100,40));auto inner=target("inner","button","Save",QRectF(10,5,60,25),{"outer"});
         check(cleanAndAssign({inner,outer},"qw").size()==1,"nested action duplicated");
+        auto row=target("row","table row","Report",QRectF(0,0,400,30));auto cell=target("cell","table cell","Report",QRectF(0,0,160,30),{"row"});
+        auto checkbox=target("check","check box","Selected",QRectF(180,4,20,20),{"row","cell"});
+        check(cleanAndAssign({row,cell,checkbox},"qw").size()==2,"row/cell duplicate or independent checkbox lost");
+        auto folder=target("folder","tree item","Folder",QRectF(0,0,300,30));auto file=target("file","tree item","File",QRectF(20,32,280,30),{"folder"});
+        check(cleanAndAssign({folder,file},"qw").size()==2,"Distinct nested tree items were collapsed");
         auto scroll=outer;scroll.id="scroll";scroll.kind="scroll";check(cleanAndAssign({outer,scroll},"qw").size()==2,"scroll collapsed into click");
         puts("PASS: capacity boundaries, stable prefix-free codes, nested dedup and independent close/scroll");
         QRectF viewport(0,100,400,200);

@@ -63,7 +63,7 @@ QVector<Target> cleanAndAssign(QVector<Target> targets,const QString &alphabet){
     QVector<Target> result;
     for(auto &t:targets){if(t.box.isEmpty()||!std::isfinite(t.box.x())||!std::isfinite(t.box.y())||!std::isfinite(area(t)))continue;bool duplicate=false;
         for(auto &p:result){if(p.kind!=t.kind)continue;auto r=t.box.intersected(p.box);double overlap=r.width()*r.height();double iou=overlap/std::max(1.,area(t)+area(p)-overlap);
-            if(iou>.92||(t.ancestors.contains(p.id)&&t.role==p.role&&!t.name.trimmed().isEmpty()&&t.name.trimmed()==p.name.trimmed())){duplicate=true;break;}}
+            if((p.role=="table row"&&t.role=="table cell"&&!t.ancestors.isEmpty()&&t.ancestors.last()==p.id)||iou>.92||(t.ancestors.contains(p.id)&&t.role==p.role&&!t.name.trimmed().isEmpty()&&t.name.trimmed()==p.name.trimmed())){duplicate=true;break;}}
         if(!duplicate)result.append(t);
     }
     std::sort(result.begin(),result.end(),[](auto &a,auto &b){auto y1=qRound(a.box.y()/8),y2=qRound(b.box.y()/8);if(y1!=y2)return y1<y2;if(a.box.x()!=b.box.x())return a.box.x()<b.box.x();return a.id<b.id;});

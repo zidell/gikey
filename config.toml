@@ -6,7 +6,7 @@ ctrl_side = "either" # left / right / either
 [timing]
 double_tap_ms = 320
 max_hold_ms = 220
-recognition_timeout_ms = 1200
+recognition_timeout_ms = 1800
 
 [scroll]
 up = "d"

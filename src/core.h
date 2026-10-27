@@ -10,7 +10,7 @@
 struct Config {
     QString triggerLabel="Ctrl";
     QString alphabet="qwerasdfzxcv", side="either", up="d", down="f";
-    int tapMs=320,holdMs=220,timeoutMs=1200,steps=3,fontSize=10,paddingX=4,paddingY=2,borderWidth=2;
+    int tapMs=320,holdMs=220,timeoutMs=1800,steps=3,fontSize=10,paddingX=4,paddingY=2,borderWidth=2;
     double matchedOpacity=.3;
     QColor clickColor="#ffdf64",scrollColor="#69c9ff";
     static Config load(const QString &path);
@@ -24,6 +24,7 @@ struct Target {
 };
 QRectF rectFromJson(const QJsonValue &v);
 QJsonArray rectToJson(const QRectF &r);
+inline bool isItemRole(const QString &role){return role=="table cell"||role=="table row"||role=="list item"||role=="tree item";}
 QVector<Target> cleanAndAssign(QVector<Target> targets,const QString &alphabet);
 QRectF clipToViewport(const QRectF &element,const QRectF &parentClip);
 inline void require(bool ok,const QString &message){if(!ok)throw std::runtime_error(message.toStdString());}

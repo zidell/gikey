@@ -88,7 +88,7 @@ void App::receive(){
             require(!targets.isEmpty(),"현재 앱에서 클릭할 수 있는 접근성 요소를 찾지 못했습니다");
             if(!backend->ready()){logEvent("mode.ready_rejected",{{"request_id",currentRequestId}},"warning");cancel();continue;}
             logEvent("hints.presented",{{"request_id",currentRequestId},{"targets",targets.size()},{"elapsed_ms",started.elapsed()}});
-            report(QString("%1개 · %2ms (접근성 %3ms)").arg(targets.size()).arg(started.elapsed()).arg(data["query_ms"].toInt()));draw();
+            report(QString("%1개 · %2ms (접근성 %3ms)").arg(targets.size()).arg(started.elapsed()).arg(data["query_ms"].toInt())+(data["source"]=="native-terminal-viewport"?" · 터미널 전체 스크롤":""));draw();
         }catch(const std::exception &e){cancel(QString::fromUtf8(e.what()));}
     }
 }
