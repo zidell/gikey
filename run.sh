@@ -18,4 +18,12 @@ for option in "$@"; do
             exec "$gikey_build_dir/gikey" "$@" ;;
     esac
 done
-exec "$gikey_build_dir/gikey" --replace "$@"
+# Keep the tray process outside the build terminal/tool process lifetime.
+# A separate transient unit also leaves diagnostic invocations independent.
+if command -v systemd-run >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+    exec systemd-run --user --collect --quiet \
+        --unit="gikey-runtime-$(date +%s)-$$" \
+        --property=Restart=on-failure --property=RestartSec=2 \
+        "$gikey_build_dir/gikey" --replace "$@"
+fi
+nohup "$gikey_build_dir/gikey" --replace "$@" </dev/null >/dev/null 2>&1 &

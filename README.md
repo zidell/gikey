@@ -20,6 +20,8 @@ cd ~/Sites/gikey
 ./run.sh --fixture   # 별도 터미널에서 테스트 창
 ```
 
+Linux 기본 실행은 빌드 후 사용자 systemd 서비스에서 트레이 앱을 실행하므로 빌드 터미널이 종료되어도 유지됩니다. 비정상 종료 시 2초 후 재시작합니다. systemd가 없는 환경에서는 `nohup`으로 분리 실행합니다. 진단·테스트 창은 기존처럼 직접 실행합니다.
+
 - macOS: [설치·권한·최종 테스트](docs/macos.md), `./build-macos.sh` → `build/gikey.app`
 - Windows: [설치·권한·최종 테스트](docs/windows.md), `./run.ps1 -BuildOnly` → `build/Release/gikey.exe`
 - 빌드·테스트는 각 로컬 OS에서 수행합니다. GitHub Actions 워크플로는 사용하지 않습니다. 기본 빌드 스크립트는 성공 후 기존 앱을 정상 종료하고 새 버전으로 재실행합니다. 실패하면 기존 앱을 유지합니다.
