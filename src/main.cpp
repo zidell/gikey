@@ -19,9 +19,9 @@
 #include <glib.h>
 #include <atspi/atspi-version.h>
 static void printJson(const QJsonObject &o){auto data=QJsonDocument(o).toJson();fwrite(data.constData(),1,data.size(),stdout);fflush(stdout);}
-static void fixtureLog(const QJsonObject &o){QFile f(qEnvironmentVariable("KEY_HITS_FIXTURE_LOG","/tmp/key-hits-cpp-fixture.jsonl"));if(f.open(QIODevice::WriteOnly|QIODevice::Append))f.write(QJsonDocument(o).toJson(QJsonDocument::Compact)+'\n');}
+static void fixtureLog(const QJsonObject &o){QFile f(qEnvironmentVariable("GIVIM_FIXTURE_LOG","/tmp/givim-cpp-fixture.jsonl"));if(f.open(QIODevice::WriteOnly|QIODevice::Append))f.write(QJsonDocument(o).toJson(QJsonDocument::Compact)+'\n');}
 static QWidget *fixture(){
-    auto w=new QWidget;w->setWindowTitle("Key Hits · C++ test fixture");w->resize(640,560);auto layout=new QVBoxLayout(w);
+    auto w=new QWidget;w->setWindowTitle("Givim · C++ test fixture");w->resize(640,560);auto layout=new QVBoxLayout(w);
     layout->addWidget(new QLabel("Ctrl × 2 → yellow click / blue scroll · Esc cancel"));
     auto entry=new QLineEdit;entry->setPlaceholderText("Typing and Ctrl shortcuts should still work");layout->addWidget(entry);
     QObject::connect(entry,&QLineEdit::textChanged,[](const QString &s){fixtureLog({{"event","text"},{"value",s}});});
@@ -41,9 +41,9 @@ int main(int argc,char **argv){
     if(!preview&&!isFixture&&!headless)qputenv("QT_WAYLAND_SHELL_INTEGRATION","layer-shell");
     std::unique_ptr<QCoreApplication> app;
     if(headless)app=std::make_unique<QCoreApplication>(argc,argv);else app=std::make_unique<QApplication>(argc,argv);
-    app->setApplicationName("key-hits");
-    QCommandLineParser args;args.setApplicationDescription("Key Hits · C++ / Qt · KDE Wayland");args.addHelpOption();
-    args.addOption({"config","TOML configuration","path",QStringLiteral(KEY_SOURCE_DIR)+"/config.toml"});
+    app->setApplicationName("givim");
+    QCommandLineParser args;args.setApplicationDescription("Givim · C++ / Qt · KDE Wayland");args.addHelpOption();
+    args.addOption({"config","TOML configuration","path",QStringLiteral(GIVIM_SOURCE_DIR)+"/config.toml"});
     for(auto name:{"doctor","probe","demo","fixture","check-config"})args.addOption({name,QString(name)+" mode"});
     args.addOption({"render-demo","Render a sample image without input hooks","path"});args.addOption({"demo-prefix","Matched prefix for preview","text"});args.process(*app);
     try{
@@ -53,7 +53,7 @@ int main(int argc,char **argv){
         if(args.isSet("probe")){Backend backend(cfg,true);Accessibility reader;auto result=reader.request({{"window",backend.snapshot()},{"budget_ms",cfg.timeoutMs}});printJson(result);return result.contains("error")?1:0;}
         auto qt=static_cast<QApplication*>(app.get());
         if(isFixture){auto window=fixture();QObject::connect(qt,&QApplication::aboutToQuit,window,&QWidget::deleteLater);return qt->exec();}
-        qt->setQuitOnLastWindowClosed(false);qt->setDesktopFileName("org.keyhits.App");
+        qt->setQuitOnLastWindowClosed(false);qt->setDesktopFileName("org.givim.App");
         if(preview){
             Overlay overlay(qt->primaryScreen(),cfg,true);auto g=qt->primaryScreen()->geometry();
             Target a;a.id="a";a.role="button";a.name="Save";a.box=QRectF(g.x()+60,g.y()+80,110,36);a.code="qa";
@@ -63,5 +63,5 @@ int main(int argc,char **argv){
             QTimer::singleShot(15000,qt,&QApplication::quit);return qt->exec();
         }
         App runtime(cfg);return qt->exec();
-    }catch(const std::exception &e){fprintf(stderr,"Key Hits: %s\n",e.what());return 1;}
+    }catch(const std::exception &e){fprintf(stderr,"Givim: %s\n",e.what());return 1;}
 }

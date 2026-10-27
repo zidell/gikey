@@ -12,10 +12,10 @@ static void stopSignal(int){stopRequested=1;}
 App::App(const Config &config):cfg(config){
     backend=std::make_unique<Backend>(cfg);
     for(auto screen:QApplication::screens())overlays.push_back(std::make_unique<Overlay>(screen,cfg));
-    QPixmap pix(32,32);pix.fill(Qt::transparent);{QPainter p(&pix);p.setPen(Qt::NoPen);p.setBrush(cfg.clickColor);p.drawRoundedRect(QRect(2,4,28,24),5,5);p.setPen(Qt::black);p.setFont(QFont("monospace",14,QFont::Bold));p.drawText(pix.rect(),Qt::AlignCenter,"T");}
+    QPixmap pix(32,32);pix.fill(Qt::transparent);{QPainter p(&pix);p.setPen(Qt::NoPen);p.setBrush(cfg.clickColor);p.drawRoundedRect(QRect(2,4,28,24),5,5);p.setPen(Qt::black);p.setFont(QFont("monospace",14,QFont::Bold));p.drawText(pix.rect(),Qt::AlignCenter,"G");}
     tray.setIcon(QIcon(pix));statusAction=menu.addAction("준비 · Ctrl × 2");statusAction->setEnabled(false);menu.addSeparator();
     connect(menu.addAction("종료"),&QAction::triggered,qApp,&QApplication::quit);tray.setContextMenu(&menu);tray.show();
-    bool connected=QDBusConnection::sessionBus().connect("org.kde.KWin","/KeyHits","org.keyhits.Input","Event",this,SLOT(inputEvent(QString,QString)));
+    bool connected=QDBusConnection::sessionBus().connect("org.kde.KWin","/Givim","org.givim.Input","Event",this,SLOT(inputEvent(QString,QString)));
     require(connected,"KWin 입력 이벤트 연결 실패");
     connect(&worker,&QProcess::readyReadStandardOutput,this,&App::receive);
     connect(&worker,&QProcess::readyReadStandardError,this,[this]{auto data=worker.readAllStandardError();fwrite(data.constData(),1,data.size(),stderr);});
@@ -33,10 +33,10 @@ App::App(const Config &config):cfg(config){
     std::signal(SIGINT,stopSignal);std::signal(SIGTERM,stopSignal);startWorker();report("준비 · Ctrl 두 번 탭");
 }
 App::~App(){
-    closing=true;heartbeat.stop();timeout.stop();QDBusConnection::sessionBus().disconnect("org.kde.KWin","/KeyHits","org.keyhits.Input","Event",this,SLOT(inputEvent(QString,QString)));
+    closing=true;heartbeat.stop();timeout.stop();QDBusConnection::sessionBus().disconnect("org.kde.KWin","/Givim","org.givim.Input","Event",this,SLOT(inputEvent(QString,QString)));
     worker.blockSignals(true);worker.kill();worker.waitForFinished(1000);backend.reset();
 }
-void App::report(const QString &s){auto b=s.toUtf8();fprintf(stdout,"%s\n",b.constData());fflush(stdout);if(statusAction)statusAction->setText(s);tray.setToolTip("Key Hits · "+s);}
+void App::report(const QString &s){auto b=s.toUtf8();fprintf(stdout,"%s\n",b.constData());fflush(stdout);if(statusAction)statusAction->setText(s);tray.setToolTip("Givim · "+s);}
 void App::startWorker(){if(worker.state()!=QProcess::NotRunning)return;buffer.clear();workerReady=false;worker.setProgram(QCoreApplication::applicationFilePath());worker.setArguments({"--worker"});worker.start();}
 void App::cancel(const QString &reason){
     for(auto &o:overlays)o->clear();targets.clear();prefix.clear();selected.reset();wanted.reset();timeout.stop();

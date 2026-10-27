@@ -21,7 +21,7 @@
 using namespace KWin;
 class Hints : public QObject, public InputEventFilter {
     Q_OBJECT
-    Q_CLASSINFO("D-Bus Interface", "org.keyhits.Input")
+    Q_CLASSINFO("D-Bus Interface", "org.givim.Input")
     QElapsedTimer clock, lease;
     TapDetector taps;
     bool injecting=false, enabled=false;
@@ -57,10 +57,10 @@ class Hints : public QObject, public InputEventFilter {
 public:
     Hints():InputEventFilter(InputFilterOrder::VirtualTerminal){
         clock.start();input()->installInputEventFilter(this);
-        QDBusConnection::sessionBus().registerObject("/KeyHits",this,QDBusConnection::ExportAllSlots|QDBusConnection::ExportAllSignals);
+        QDBusConnection::sessionBus().registerObject("/Givim",this,QDBusConnection::ExportAllSlots|QDBusConnection::ExportAllSignals);
         auto t=new QTimer(this);connect(t,&QTimer::timeout,this,[this]{if(mode&&(!live()||expected!=identity()))cancel(live()?"window-changed":"lease");});t->start(40);
     }
-    ~Hints() override {QDBusConnection::sessionBus().unregisterObject("/KeyHits");}
+    ~Hints() override {QDBusConnection::sessionBus().unregisterObject("/Givim");}
     bool keyboardKey(KeyboardKeyEvent *e) override {
         if(injecting)return false;
         const uint scan=e->nativeScanCode;

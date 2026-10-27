@@ -1,11 +1,11 @@
-# Key Hits
+# Givim
 
 Ctrl을 두 번 탭하고 왼손 문자 힌트로 현재 창의 버튼을 클릭하는 로컬 데스크톱 앱. **C++20 + Qt 6**, Linux KDE Wayland 전용입니다. 설정창 없이 트레이와 투명 오버레이만 사용합니다.
 
 ## 실행
 
 ```sh
-cd ~/Sites/key-hits
+cd ~/Sites/givim
 ./run.sh
 ./run.sh --fixture  # 별도 터미널에서 테스트 창 열기
 ```
@@ -99,7 +99,7 @@ KWin 내부 SDK를 사용하므로 실행 중 KWin과 개발 헤더 버전이 �
 ./run.sh --probe              # 활성 창 조회만, 입력 훅을 활성화하지 않음
 ./run.sh --demo               # 전역 훅 없이 15초 샘플 표시
 QT_QPA_PLATFORM=offscreen ./run.sh --render-demo /tmp/hints.png --demo-prefix q
-ctest --test-dir ~/.cache/key-hits/cpp-build --output-on-failure
+ctest --test-dir ~/.cache/givim/cpp-build --output-on-failure
 ```
 
 실제 검증과 남은 범위는 [VALIDATION.md](VALIDATION.md)를 참고하세요.

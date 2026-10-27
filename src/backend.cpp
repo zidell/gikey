@@ -13,17 +13,17 @@ static QByteArray readFile(const QString &path){QFile f(path);require(f.open(QIO
 static void writeFile(const QString &path,const QByteArray &data){QFile f(path);require(f.open(QIODevice::WriteOnly|QIODevice::Truncate),"쓰기 실패: "+path);require(f.write(data)==data.size(),"쓰기 실패: "+path);}
 Backend::Backend(const Config &cfg,bool readOnly){
     require(qEnvironmentVariable("XDG_SESSION_TYPE")=="wayland"&&qEnvironmentVariable("XDG_CURRENT_DESKTOP").contains("KDE",Qt::CaseInsensitive),"KDE Wayland 전용입니다");
-    QString cache=QDir::homePath()+"/.cache/key-hits";
+    QString cache=QDir::homePath()+"/.cache/givim";
     require(QDir().mkpath(cache),"캐시 디렉터리 생성 실패");
     QLockFile initialization(cache+"/adapter-init.lock");
     require(initialization.tryLock(5000),"다른 프로세스가 KWin 어댑터를 준비 중입니다");
     auto bus=QDBusConnection::sessionBus();
-    auto existing=std::make_unique<QDBusInterface>("org.kde.KWin","/KeyHits","org.keyhits.Input",bus);
+    auto existing=std::make_unique<QDBusInterface>("org.kde.KWin","/Givim","org.givim.Input",bus);
     QDBusReply<QString> snap=existing->call("Snapshot");
     if(snap.isValid()){
         if(!readOnly){
             QDBusReply<bool> active=existing->call("IsLive");
-            require(active.isValid()&&!active.value(),"Key Hits가 이미 실행 중입니다");
+            require(active.isValid()&&!active.value(),"Givim이 이미 실행 중입니다");
         }
         guard=std::move(existing);
         if(!readOnly){require(call<bool>("Configure",cfg.tapMs,cfg.holdMs,cfg.side),"Ctrl 트리거 설정 실패");own=true;}
@@ -34,19 +34,19 @@ Backend::Backend(const Config &cfg,bool readOnly){
     auto version=QRegularExpression("KWin version:\\s*(\\S+)").match(info.value());
     auto header=QRegularExpression("KWIN_PLUGIN_VERSION_STRING \\\"([^\\\"]+)\\\"").match(QString::fromUtf8(sdk));
     require(version.hasMatch()&&header.hasMatch()&&version.captured(1)==header.captured(1),"KWin 실행 버전과 개발 SDK가 다릅니다");
-    auto binary=readFile(QStringLiteral(KEY_MODULE_FILE));auto hash=QCryptographicHash::hash(binary,QCryptographicHash::Sha256).toHex().left(20);
-    QString directory=QDir::homePath()+"/.cache/key-hits/cpp-kwin/"+QString::fromLatin1(hash);require(QDir().mkpath(directory),"캐시 디렉터리 생성 실패");
+    auto binary=readFile(QStringLiteral(GIVIM_MODULE_FILE));auto hash=QCryptographicHash::hash(binary,QCryptographicHash::Sha256).toHex().left(20);
+    QString directory=QDir::homePath()+"/.cache/givim/cpp-kwin/"+QString::fromLatin1(hash);require(QDir().mkpath(directory),"캐시 디렉터리 생성 실패");
     QLockFile lock(directory+"/module.lock");require(lock.tryLock(3000),"KWin 모듈 캐시 잠금 실패");
-    QString library=directory+"/libkeyhits.so";if(!QFile::exists(library))writeFile(library,binary);
-    writeFile(directory+"/qmldir","module KeyHits.Native"+hash+"\nplugin keyhits\n");
+    QString library=directory+"/libgivim.so";if(!QFile::exists(library))writeFile(library,binary);
+    writeFile(directory+"/qmldir","module Givim.Native"+hash+"\nplugin givim\n");
     writeFile(directory+"/main.qml","import QtQuick\nimport \".\" as Tap\nTap.Hints {}\n");lock.unlock();
     scripting=std::make_unique<QDBusInterface>("org.kde.KWin","/Scripting","org.kde.kwin.Scripting",bus);
-    scriptName="key-hits-cpp-"+QString::number(getpid());QDBusReply<int> sid=scripting->call("loadDeclarativeScript",directory+"/main.qml",scriptName);require(sid.isValid()&&sid.value()>=0,"KWin 스크립트 로드 실패");loaded=true;
+    scriptName="givim-cpp-"+QString::number(getpid());QDBusReply<int> sid=scripting->call("loadDeclarativeScript",directory+"/main.qml",scriptName);require(sid.isValid()&&sid.value()>=0,"KWin 스크립트 로드 실패");loaded=true;
     try{
         QDBusInterface script("org.kde.KWin","/Scripting/Script"+QString::number(sid.value()),"org.kde.kwin.Script",bus);
         auto reply=script.call("run");require(reply.type()!=QDBusMessage::ErrorMessage,"KWin 스크립트 실행 실패: "+reply.errorMessage());
         for(int i=0;i<80;++i){
-            guard=std::make_unique<QDBusInterface>("org.kde.KWin","/KeyHits","org.keyhits.Input",bus);
+            guard=std::make_unique<QDBusInterface>("org.kde.KWin","/Givim","org.givim.Input",bus);
             QDBusReply<QString> r=guard->call("Snapshot");if(r.isValid())break;guard.reset();QThread::msleep(20);
         }
         require(bool(guard),"KWin 어댑터 시작 실패");
@@ -55,7 +55,7 @@ Backend::Backend(const Config &cfg,bool readOnly){
 }
 Backend::~Backend(){
     if(loaded||own){
-        QLockFile lock(QDir::homePath()+"/.cache/key-hits/adapter-init.lock");
+        QLockFile lock(QDir::homePath()+"/.cache/givim/adapter-init.lock");
         if(lock.tryLock(5000)){if(own&&guard)guard->call("Disable");if(loaded&&scripting)scripting->call("unloadScript",scriptName);}
     }
 }

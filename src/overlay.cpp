@@ -5,10 +5,10 @@
 #include <QWindow>
 #include <window.h>
 Overlay::Overlay(QScreen *screen,const Config &config,bool preview):screen(screen),cfg(config),demo(preview){
-    setWindowTitle("Key Hits");
+    setWindowTitle("Givim");
     setWindowFlags(Qt::FramelessWindowHint|Qt::Tool|Qt::WindowStaysOnTopHint|Qt::WindowDoesNotAcceptFocus|Qt::WindowTransparentForInput);
     setAttribute(Qt::WA_TranslucentBackground);setAttribute(Qt::WA_ShowWithoutActivating);winId();windowHandle()->setScreen(screen);
-    if(!preview){auto layer=LayerShellQt::Window::get(windowHandle());layer->setScope("key-hits");layer->setLayer(LayerShellQt::Window::LayerOverlay);
+    if(!preview){auto layer=LayerShellQt::Window::get(windowHandle());layer->setScope("givim");layer->setLayer(LayerShellQt::Window::LayerOverlay);
         layer->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);layer->setExclusiveZone(0);layer->setActivateOnShow(false);
         layer->setAnchors(LayerShellQt::Window::Anchors(LayerShellQt::Window::AnchorTop)|LayerShellQt::Window::AnchorLeft);}
     setGeometry(screen->geometry());
