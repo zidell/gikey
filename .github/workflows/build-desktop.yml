@@ -1,0 +1,56 @@
+name: Desktop builds
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**/*.md", "LICENSE"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            platform: macos
+            qt_arch: clang_64
+          - os: windows-2022
+            platform: windows
+            qt_arch: win64_msvc2022_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4
+        with:
+          version: '6.8.3'
+          arch: ${{ matrix.qt_arch }}
+          cache: true
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+      - name: Build
+        run: cmake --build build --config Release --parallel 3
+      - name: Test shared behavior and rendering
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Package Windows development build
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/gikey | Out-Null
+          Copy-Item build/Release/gikey.exe,config.toml -Destination dist/gikey
+          windeployqt --release --no-translations dist/gikey/gikey.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item README.md,LICENSE -Destination dist/gikey
+      - name: Package macOS development build
+        if: runner.os == 'macOS'
+        run: |
+          macdeployqt build/gikey.app -always-overwrite -no-strip
+          codesign --force --deep --sign - build/gikey.app
+          mkdir -p dist
+          ditto -c -k --keepParent build/gikey.app dist/gikey-macos.zip
+      - name: Upload development build
+        uses: actions/upload-artifact@v4
+        with:
+          name: gikey-${{ matrix.platform }}
+          path: dist/

@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+#include "core.h"
+#include <ApplicationServices/ApplicationServices.h>
+#include <utility>
+template<typename T> class CFRef {
+    T value=nullptr;
+public:
+    CFRef()=default;explicit CFRef(T p):value(p){}
+    CFRef(const CFRef &o):value(o.value){if(value)CFRetain(value);}
+    CFRef(CFRef &&o) noexcept:value(std::exchange(o.value,nullptr)){}
+    CFRef &operator=(CFRef o){std::swap(value,o.value);return *this;}
+    ~CFRef(){if(value)CFRelease(value);}
+    T get() const{return value;}explicit operator bool() const{return value!=nullptr;}
+};
+inline CFRef<CFTypeRef> axAttribute(AXUIElementRef node,CFStringRef key){
+    CFTypeRef value=nullptr;auto error=AXUIElementCopyAttributeValue(node,key,&value);
+    if(error==kAXErrorAttributeUnsupported||error==kAXErrorNoValue)return {};
+    require(error==kAXErrorSuccess,QString("Accessibility 속성 조회 실패: %1").arg(int(error)));return CFRef<CFTypeRef>(value);
+}
+inline QString axText(AXUIElementRef node,CFStringRef key){auto value=axAttribute(node,key);if(!value||CFGetTypeID(value.get())!=CFStringGetTypeID())return {};auto s=(CFStringRef)value.get();QByteArray bytes(CFStringGetMaximumSizeForEncoding(CFStringGetLength(s),kCFStringEncodingUTF8)+1,'\0');CFStringGetCString(s,bytes.data(),bytes.size(),kCFStringEncodingUTF8);return QString::fromUtf8(bytes.constData());}
+inline bool axBool(AXUIElementRef node,CFStringRef key,bool fallback){auto value=axAttribute(node,key);return value&&CFGetTypeID(value.get())==CFBooleanGetTypeID()?CFBooleanGetValue((CFBooleanRef)value.get()):fallback;}
+inline QRectF axBounds(AXUIElementRef node){auto p=axAttribute(node,kAXPositionAttribute),s=axAttribute(node,kAXSizeAttribute);if(!p||!s||CFGetTypeID(p.get())!=AXValueGetTypeID()||CFGetTypeID(s.get())!=AXValueGetTypeID())return {};CGPoint position{};CGSize size{};if(!AXValueGetValue((AXValueRef)p.get(),kAXValueCGPointType,&position)||!AXValueGetValue((AXValueRef)s.get(),kAXValueCGSizeType,&size))return {};return {position.x,position.y,size.width,size.height};}
+inline CFRef<AXUIElementRef> axFocusedWindow(pid_t pid){CFRef<AXUIElementRef> app(AXUIElementCreateApplication(pid));AXUIElementSetMessagingTimeout(app.get(),.12f);auto window=axAttribute(app.get(),kAXFocusedWindowAttribute);require(window&&CFGetTypeID(window.get())==AXUIElementGetTypeID(),"활성 창의 Accessibility 정보를 찾지 못했습니다");return CFRef<AXUIElementRef>((AXUIElementRef)CFRetain(window.get()));}
+inline CFRef<AXUIElementRef> axContentRoot(AXUIElementRef window){auto sheets=axAttribute(window,kAXSheetsAttribute);if(sheets&&CFGetTypeID(sheets.get())==CFArrayGetTypeID()&&CFArrayGetCount((CFArrayRef)sheets.get())>0){auto sheet=(AXUIElementRef)CFArrayGetValueAtIndex((CFArrayRef)sheets.get(),CFArrayGetCount((CFArrayRef)sheets.get())-1);if(CFGetTypeID(sheet)==AXUIElementGetTypeID())return CFRef<AXUIElementRef>((AXUIElementRef)CFRetain(sheet));}return CFRef<AXUIElementRef>((AXUIElementRef)CFRetain(window));}
+inline QString axName(AXUIElementRef node){auto name=axText(node,kAXTitleAttribute);if(name.isEmpty())name=axText(node,kAXDescriptionAttribute);return name;}

@@ -9,7 +9,26 @@ Config Config::load(const QString &path){
     auto t=toml::parse_file(path.toStdString());Config c;
     auto text=[&](toml::node_view<toml::node> n,QString def){if(!n)return def;auto v=n.value<std::string>();require(bool(v),"TOML 문자열이 필요합니다");return QString::fromStdString(*v);};
     auto integer=[&](toml::node_view<toml::node> n,int def,int low,int high){if(!n)return def;auto v=n.value<int64_t>();require(v&&*v>=low&&*v<=high,QString("TOML 정수 범위: %1..%2").arg(low).arg(high));return int(*v);};
-    require(text(t["trigger"],"double_ctrl")=="double_ctrl","trigger는 double_ctrl이어야 합니다");
+#ifdef Q_OS_MACOS
+    const QString platform="macos",expectedTrigger="double_cmd";c.triggerLabel="Cmd";
+#elif defined(Q_OS_WIN)
+    const QString platform="windows",expectedTrigger="double_ctrl";
+#else
+    const QString platform="linux",expectedTrigger="double_ctrl";
+#endif
+    // Top-level trigger remains a Linux/Windows-compatible default for existing
+    // configs; the macOS default is always Cmd unless explicitly overridden here.
+    QString globalTrigger=text(t["trigger"],"double_ctrl");
+    require(globalTrigger=="double_ctrl"||globalTrigger=="double_cmd","trigger 값 오류");
+    auto platformTrigger=t["platform"][platform.toStdString()]["trigger"];
+    QString trigger=text(platformTrigger,
+#ifdef Q_OS_MACOS
+                         expectedTrigger
+#else
+                         text(t["trigger"],expectedTrigger)
+#endif
+    );
+    require(trigger==expectedTrigger,"이 OS의 trigger는 "+expectedTrigger+"이어야 합니다");
     c.alphabet=text(t["alphabet"],c.alphabet).toLower();QSet<QChar> chars;
     for(auto ch:c.alphabet){require(ch>='a'&&ch<='z'&&!chars.contains(ch),"alphabet은 중복 없는 영문자여야 합니다");chars.insert(ch);}
     require(chars.size()>=2,"alphabet은 두 글자 이상이어야 합니다");
@@ -51,4 +70,20 @@ QVector<Target> cleanAndAssign(QVector<Target> targets,const QString &alphabet){
     int width=1;qsizetype capacity=alphabet.size();while(capacity<result.size()){capacity*=alphabet.size();++width;}
     for(qsizetype i=0;i<result.size();++i){auto n=i;QString s(width,alphabet[0]);for(int j=width-1;j>=0;--j){s[j]=alphabet[n%alphabet.size()];n/=alphabet.size();}result[i].code=s;}
     return result;
+}
+
+#include <QSaveFile>
+#include <QTemporaryDir>
+#include <QFile>
+#include <sstream>
+void saveConfig(const QString &path,const Config &c){
+    auto table=toml::parse_file(path.toStdString());
+    auto group=[](toml::table &parent,const char *name)->toml::table &{if(!parent[name].is_table())parent.insert_or_assign(name,toml::table{});return *parent[name].as_table();};
+    table.insert_or_assign("alphabet",c.alphabet.toStdString());table.insert_or_assign("ctrl_side",c.side.toStdString());
+    auto &timing=group(table,"timing");timing.insert_or_assign("double_tap_ms",c.tapMs);timing.insert_or_assign("max_hold_ms",c.holdMs);timing.insert_or_assign("recognition_timeout_ms",c.timeoutMs);
+    auto &scroll=group(table,"scroll");scroll.insert_or_assign("up",c.up.toStdString());scroll.insert_or_assign("down",c.down.toStdString());scroll.insert_or_assign("steps",c.steps);
+    auto &appearance=group(table,"appearance");appearance.insert_or_assign("font_size",c.fontSize);appearance.insert_or_assign("padding_x",c.paddingX);appearance.insert_or_assign("padding_y",c.paddingY);appearance.insert_or_assign("matched_opacity",c.matchedOpacity);appearance.insert_or_assign("scroll_border_width",c.borderWidth);appearance.insert_or_assign("click_color",c.clickColor.name(QColor::HexArgb).toStdString());appearance.insert_or_assign("scroll_color",c.scrollColor.name(QColor::HexArgb).toStdString());
+    std::ostringstream out;out<<table;auto bytes=QByteArray::fromStdString(out.str())+'\n';
+    QTemporaryDir temp;require(temp.isValid(),"설정 검증용 임시 폴더 생성 실패");auto verify=temp.filePath("config.toml");QFile candidate(verify);require(candidate.open(QIODevice::WriteOnly),"설정 검증 파일 열기 실패");require(candidate.write(bytes)==bytes.size(),"설정 검증 파일 쓰기 실패");candidate.close();Config::load(verify);
+    QSaveFile file(path);require(file.open(QIODevice::WriteOnly),"설정 파일 열기 실패: "+path);require(file.write(bytes)==bytes.size(),"설정 파일 쓰기 실패");require(file.commit(),"설정 파일 저장 실패");
 }

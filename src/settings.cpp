@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "settings.h"
+#include "desktop.h"
+#include "platform/native.h"
+#include <QCheckBox>
+#include <QColorDialog>
+#include <QComboBox>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QSpinBox>
+#include <QTabWidget>
+#include <QTimer>
+#include <QVBoxLayout>
+SettingsDialog::SettingsDialog(const QString &file,const Config &cfg,QWidget *parent):QDialog(parent),path(file),original(cfg){
+    setWindowTitle("Gikey 설정");resize(480,480);auto layout=new QVBoxLayout(this);auto tabs=new QTabWidget;layout->addWidget(tabs);
+    auto form=[&](const QString &name){auto page=new QWidget;auto f=new QFormLayout(page);tabs->addTab(page,name);return f;};
+    auto integer=[](int value,int low,int high){auto w=new QSpinBox;w->setRange(low,high);w->setValue(value);return w;};
+    auto keys=form("키·타이밍");keys->addRow("트리거",new QLabel(cfg.triggerLabel+" 두 번 탭"));alphabet=new QLineEdit(cfg.alphabet);keys->addRow("후보 문자",alphabet);
+    side=new QComboBox;side->addItem("양쪽 중 같은 쪽 두 번","either");side->addItem("왼쪽만","left");side->addItem("오른쪽만","right");side->setCurrentIndex(side->findData(cfg.side));keys->addRow("트리거 키 위치",side);
+    tap=integer(cfg.tapMs,100,1000);tap->setSuffix(" ms");hold=integer(cfg.holdMs,50,1000);hold->setSuffix(" ms");timeout=integer(cfg.timeoutMs,100,10000);timeout->setSuffix(" ms");keys->addRow("두 탭 사이 최대 간격",tap);keys->addRow("한 번 누름 최대 시간",hold);keys->addRow("인식 제한 시간",timeout);
+    auto scrolling=form("스크롤");up=new QLineEdit(cfg.up);down=new QLineEdit(cfg.down);up->setMaxLength(1);down->setMaxLength(1);steps=integer(cfg.steps,1,20);scrolling->addRow("위로",up);scrolling->addRow("아래로",down);scrolling->addRow("한 번에 이동할 양",steps);auto note=new QLabel("스크롤 영역을 선택한 뒤에만 이 키를 사용합니다.");note->setWordWrap(true);scrolling->addRow(note);
+    auto appearance=form("모양");font=integer(cfg.fontSize,6,40);font->setObjectName("font_size");font->setSuffix(" pt");paddingX=integer(cfg.paddingX,0,30);paddingY=integer(cfg.paddingY,0,30);border=integer(cfg.borderWidth,1,10);opacity=new QDoubleSpinBox;opacity->setRange(0,1);opacity->setSingleStep(.05);opacity->setValue(cfg.matchedOpacity);appearance->addRow("힌트 글자 크기",font);appearance->addRow("좌우 여백",paddingX);appearance->addRow("상하 여백",paddingY);appearance->addRow("입력한 문자의 불투명도",opacity);appearance->addRow("스크롤 테두리 두께",border);
+    auto color=[&](const QString &label,const QColor &value){auto row=new QWidget;auto h=new QHBoxLayout(row);h->setContentsMargins(0,0,0,0);auto edit=new QLineEdit(value.name(QColor::HexArgb));auto choose=new QPushButton("선택…");h->addWidget(edit);h->addWidget(choose);connect(choose,&QPushButton::clicked,this,[this,edit]{auto c=QColorDialog::getColor(QColor(edit->text()),this,"힌트 색상",QColorDialog::ShowAlphaChannel);if(c.isValid())edit->setText(c.name(QColor::HexArgb));});appearance->addRow(label,row);return edit;};
+    clickColor=color("클릭 힌트",cfg.clickColor);scrollColor=color("스크롤 힌트·테두리",cfg.scrollColor);
+    autostart=new QCheckBox("로그인 시 자동 실행");autostart->setChecked(startAtLoginEnabled());layout->addWidget(autostart);
+    auto location=new QLabel("설정 파일: "+path);location->setWordWrap(true);location->setTextInteractionFlags(Qt::TextSelectableByMouse);layout->addWidget(location);
+    auto buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel);connect(buttons,&QDialogButtonBox::accepted,this,&SettingsDialog::save);connect(buttons,&QDialogButtonBox::rejected,this,&QDialog::reject);layout->addWidget(buttons);
+}
+void SettingsDialog::save(){
+    auto c=original;c.alphabet=alphabet->text().trimmed().toLower();c.side=side->currentData().toString();c.up=up->text().toLower();c.down=down->text().toLower();c.tapMs=tap->value();c.holdMs=hold->value();c.timeoutMs=timeout->value();c.steps=steps->value();c.fontSize=font->value();c.paddingX=paddingX->value();c.paddingY=paddingY->value();c.borderWidth=border->value();c.matchedOpacity=opacity->value();c.clickColor=QColor(clickColor->text());c.scrollColor=QColor(scrollColor->text());
+    bool oldStartup=startAtLoginEnabled(),changed=autostart->isChecked()!=oldStartup;
+    try{require(c.clickColor.isValid()&&c.scrollColor.isValid(),"올바른 색상을 입력하세요");if(changed)setStartAtLogin(autostart->isChecked(),path);try{saveConfig(path,c);}catch(...){if(changed)setStartAtLogin(oldStartup,path);throw;}accept();}
+    catch(const std::exception &e){QMessageBox::warning(this,"설정을 저장하지 못했습니다",QString::fromUtf8(e.what()));}
+}
+bool permissionsReady(){auto info=nativeDiagnostics();return !info["permissionRequired"].toBool();}
+bool showPermissionGuide(QWidget *parent){
+    QDialog dialog(parent);dialog.setWindowTitle("Gikey 권한 확인");dialog.resize(450,260);auto layout=new QVBoxLayout(&dialog);auto status=new QLabel;status->setWordWrap(true);layout->addWidget(status);
+#ifdef Q_OS_MACOS
+    layout->addWidget(new QLabel("입력 감지·차단과 클릭을 위해 아래 권한이 필요합니다."));
+    for(auto item:{qMakePair(QString("손쉬운 사용 설정 열기"),QString("accessibility")),qMakePair(QString("입력 모니터링 설정 열기"),QString("input"))}){auto button=new QPushButton(item.first);layout->addWidget(button);QObject::connect(button,&QPushButton::clicked,&dialog,[key=item.second]{openNativePermissionSettings(key);});}
+#else
+    auto note=new QLabel(
+#ifdef Q_OS_WIN
+        "일반 창에는 별도 권한 승인 창이 없습니다. 관리자 권한으로 실행한 앱은 Gikey도 같은 권한으로 실행해야 조작할 수 있습니다. UAC 보안 화면은 조작하지 않습니다."
+#else
+        "현재 KDE Wayland 구현은 AT-SPI와 KWin 세션 어댑터를 사용합니다. 별도 화면 녹화·관리자 승인 창은 필요하지 않습니다. 필요한 시스템 패키지는 README를 확인하세요."
+#endif
+    );note->setWordWrap(true);layout->addWidget(note);
+#endif
+    auto buttons=new QDialogButtonBox;auto refresh=buttons->addButton("다시 확인",QDialogButtonBox::ActionRole);auto close=buttons->addButton("닫기",QDialogButtonBox::RejectRole);layout->addWidget(buttons);
+    auto update=[&]{auto info=nativeDiagnostics();
+#ifdef Q_OS_MACOS
+        status->setText(QString("손쉬운 사용: %1\n입력 모니터링: %2\n승인 후에도 반영되지 않으면 Gikey를 다시 실행하세요.").arg(info["accessibilityTrusted"].toBool()?"허용됨":"승인 필요",info["inputMonitoringGranted"].toBool()?"허용됨":"승인 필요"));
+#else
+        status->setText("인식 방식: "+info["accessibility"].toString());
+#endif
+        if(permissionsReady())refresh->setText("확인");
+    };
+    QObject::connect(refresh,&QPushButton::clicked,&dialog,[&]{update();if(permissionsReady())dialog.accept();});QObject::connect(close,&QPushButton::clicked,&dialog,&QDialog::reject);QTimer timer;QObject::connect(&timer,&QTimer::timeout,&dialog,update);timer.start(1500);update();dialog.exec();return permissionsReady();
+}

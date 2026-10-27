@@ -13,6 +13,11 @@
 class App:public QObject {
     Q_OBJECT
     Config cfg;
+    QString configPath;
+    void initializeBackend();
+    void openSettings();
+    void openPermissions();
+    void resetEngine();
     std::unique_ptr<Backend> backend;
     std::vector<std::unique_ptr<Overlay>> overlays;
     QProcess worker;
@@ -37,7 +42,7 @@ class App:public QObject {
     void key(const QString &key);
     void perform(const Target &target);
 public:
-    App(const Config &config);
+    App(const Config &config,const QString &configPath);
     ~App();
 public Q_SLOTS:
     void inputEvent(QString type,QString key);

@@ -46,6 +46,9 @@ int main(int argc,char **argv){
         write("trigger='double_ctrl'\nalphabet='qwerasdfzxcv'\n[scroll]\nup='d'\ndown='f'\n[appearance]\nfont_size=10\nmatched_opacity=0.3\n");
         auto config=Config::load(path);check(config.fontSize==10&&config.up=="d"&&config.down=="f","config defaults failed");
         for(auto invalid:{"alphabet='qq'","trigger='v'","ctrl_side='both'","[appearance]\nmatched_opacity=2","[appearance]\nfont_size=true"}){write(invalid);bool failed=false;try{Config::load(path);}catch(...){failed=true;}check(failed,"invalid TOML accepted");}
-        puts("PASS: TOML defaults, D/F overlap in separate mode and invalid configuration rejection");return 0;
+        write("trigger='double_ctrl'\nalphabet='qwerasdfzxcv'\ncustom='keep me'\n[scroll]\nup='d'\ndown='f'\n");
+        auto edited=Config::load(path);edited.fontSize=8;edited.clickColor=QColor("#ff112233");saveConfig(path,edited);auto saved=Config::load(path);check(saved.fontSize==8&&saved.clickColor==edited.clickColor,"config roundtrip failed");
+        QFile read(path);read.open(QIODevice::ReadOnly);auto before=read.readAll();read.close();check(before.contains("keep me"),"unknown config key lost");edited.alphabet="qq";bool rejected=false;try{saveConfig(path,edited);}catch(...){rejected=true;}read.open(QIODevice::ReadOnly);check(rejected&&read.readAll()==before,"invalid save changed original config");
+        puts("PASS: TOML defaults, D/F modes, atomic settings save and unknown key preservation");return 0;
     }catch(const std::exception &e){fprintf(stderr,"FAIL: %s\n",e.what());return 1;}
 }

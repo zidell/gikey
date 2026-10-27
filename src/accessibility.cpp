@@ -5,16 +5,16 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QSocketNotifier>
+
 #include <QHash>
 #include <QSet>
 #include <algorithm>
 // Qt's 'signals' macro conflicts with GLib's GDBusSignalInfo declarations.
 #undef signals
 #include <atspi/atspi.h>
-#include <unistd.h>
-#include <fcntl.h>
-#include <cerrno>
+
+
+
 
 template<typename T> using Ref=std::shared_ptr<T>;
 template<typename T> Ref<T> owned(T *p){return Ref<T>(p,[](T *v){if(v)g_object_unref(v);});}
@@ -117,22 +117,4 @@ QJsonObject Accessibility::request(const QJsonObject &request){
         require(!rectFromJson(w["clientBox"]).isEmpty(),"활성 창 영역이 없습니다");
         if(request.contains("wanted"))return d->validate(w,Target::fromJson(request["wanted"].toObject()));return d->collect(w);
     }catch(const std::exception &e){return {{"error",QString::fromUtf8(e.what())}};}
-}
-int workerMain(int argc,char **argv){
-    QCoreApplication app(argc,argv);
-    try{
-        Accessibility reader;QByteArray buffer;QFile output;require(output.open(STDOUT_FILENO,QIODevice::WriteOnly,QFileDevice::DontCloseHandle),"stdout 연결 실패");
-        auto send=[&](const QJsonObject &o){output.write(QJsonDocument(o).toJson(QJsonDocument::Compact)+'\n');output.flush();};
-        fcntl(STDIN_FILENO,F_SETFL,fcntl(STDIN_FILENO,F_GETFL)|O_NONBLOCK);
-        QSocketNotifier notifier(STDIN_FILENO,QSocketNotifier::Read);
-        QObject::connect(&notifier,&QSocketNotifier::activated,&app,[&]{
-            char data[8192];ssize_t n;
-            while((n=::read(STDIN_FILENO,data,sizeof(data)))>0)buffer.append(data,n);
-            if(n==0){app.quit();return;}if(n<0&&errno!=EAGAIN&&errno!=EINTR){app.quit();return;}
-            while(buffer.contains('\n')){auto end=buffer.indexOf('\n');auto line=buffer.left(end);buffer.remove(0,end+1);QJsonParseError error;auto doc=QJsonDocument::fromJson(line,&error);
-                if(error.error!=QJsonParseError::NoError){send({{"error","Invalid request JSON"}});continue;}send(reader.request(doc.object()));
-            }
-        });
-        send({{"ready",true}});return app.exec();
-    }catch(const std::exception &e){fprintf(stderr,"AT-SPI: %s\n",e.what());return 1;}
 }

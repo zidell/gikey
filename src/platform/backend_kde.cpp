@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "backend.h"
+#include "kde_bridge.h"
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
@@ -11,19 +12,19 @@
 #include <unistd.h>
 static QByteArray readFile(const QString &path){QFile f(path);require(f.open(QIODevice::ReadOnly),"읽기 실패: "+path);return f.readAll();}
 static void writeFile(const QString &path,const QByteArray &data){QFile f(path);require(f.open(QIODevice::WriteOnly|QIODevice::Truncate),"쓰기 실패: "+path);require(f.write(data)==data.size(),"쓰기 실패: "+path);}
-Backend::Backend(const Config &cfg,bool readOnly){
+KdeBridge::KdeBridge(const Config &cfg,bool readOnly){
     require(qEnvironmentVariable("XDG_SESSION_TYPE")=="wayland"&&qEnvironmentVariable("XDG_CURRENT_DESKTOP").contains("KDE",Qt::CaseInsensitive),"KDE Wayland 전용입니다");
-    QString cache=QDir::homePath()+"/.cache/givim";
+    QString cache=QDir::homePath()+"/.cache/gikey";
     require(QDir().mkpath(cache),"캐시 디렉터리 생성 실패");
     QLockFile initialization(cache+"/adapter-init.lock");
     require(initialization.tryLock(5000),"다른 프로세스가 KWin 어댑터를 준비 중입니다");
     auto bus=QDBusConnection::sessionBus();
-    auto existing=std::make_unique<QDBusInterface>("org.kde.KWin","/Givim","org.givim.Input",bus);
+    auto existing=std::make_unique<QDBusInterface>("org.kde.KWin","/Gikey","org.gikey.Input",bus);
     QDBusReply<QString> snap=existing->call("Snapshot");
     if(snap.isValid()){
         if(!readOnly){
             QDBusReply<bool> active=existing->call("IsLive");
-            require(active.isValid()&&!active.value(),"Givim이 이미 실행 중입니다");
+            require(active.isValid()&&!active.value(),"Gikey이 이미 실행 중입니다");
         }
         guard=std::move(existing);
         if(!readOnly){require(call<bool>("Configure",cfg.tapMs,cfg.holdMs,cfg.side),"Ctrl 트리거 설정 실패");own=true;}
@@ -34,29 +35,40 @@ Backend::Backend(const Config &cfg,bool readOnly){
     auto version=QRegularExpression("KWin version:\\s*(\\S+)").match(info.value());
     auto header=QRegularExpression("KWIN_PLUGIN_VERSION_STRING \\\"([^\\\"]+)\\\"").match(QString::fromUtf8(sdk));
     require(version.hasMatch()&&header.hasMatch()&&version.captured(1)==header.captured(1),"KWin 실행 버전과 개발 SDK가 다릅니다");
-    auto binary=readFile(QStringLiteral(GIVIM_MODULE_FILE));auto hash=QCryptographicHash::hash(binary,QCryptographicHash::Sha256).toHex().left(20);
-    QString directory=QDir::homePath()+"/.cache/givim/cpp-kwin/"+QString::fromLatin1(hash);require(QDir().mkpath(directory),"캐시 디렉터리 생성 실패");
+    auto binary=readFile(QStringLiteral(GIKEY_MODULE_FILE));auto hash=QCryptographicHash::hash(binary,QCryptographicHash::Sha256).toHex().left(20);
+    QString directory=QDir::homePath()+"/.cache/gikey/cpp-kwin/"+QString::fromLatin1(hash);require(QDir().mkpath(directory),"캐시 디렉터리 생성 실패");
     QLockFile lock(directory+"/module.lock");require(lock.tryLock(3000),"KWin 모듈 캐시 잠금 실패");
-    QString library=directory+"/libgivim.so";if(!QFile::exists(library))writeFile(library,binary);
-    writeFile(directory+"/qmldir","module Givim.Native"+hash+"\nplugin givim\n");
+    QString library=directory+"/libgikey.so";if(!QFile::exists(library))writeFile(library,binary);
+    writeFile(directory+"/qmldir","module Gikey.Native"+hash+"\nplugin gikey\n");
     writeFile(directory+"/main.qml","import QtQuick\nimport \".\" as Tap\nTap.Hints {}\n");lock.unlock();
     scripting=std::make_unique<QDBusInterface>("org.kde.KWin","/Scripting","org.kde.kwin.Scripting",bus);
-    scriptName="givim-cpp-"+QString::number(getpid());QDBusReply<int> sid=scripting->call("loadDeclarativeScript",directory+"/main.qml",scriptName);require(sid.isValid()&&sid.value()>=0,"KWin 스크립트 로드 실패");loaded=true;
+    scriptName="gikey-cpp-"+QString::number(getpid());QDBusReply<int> sid=scripting->call("loadDeclarativeScript",directory+"/main.qml",scriptName);require(sid.isValid()&&sid.value()>=0,"KWin 스크립트 로드 실패");loaded=true;
     try{
         QDBusInterface script("org.kde.KWin","/Scripting/Script"+QString::number(sid.value()),"org.kde.kwin.Script",bus);
         auto reply=script.call("run");require(reply.type()!=QDBusMessage::ErrorMessage,"KWin 스크립트 실행 실패: "+reply.errorMessage());
         for(int i=0;i<80;++i){
-            guard=std::make_unique<QDBusInterface>("org.kde.KWin","/Givim","org.givim.Input",bus);
+            guard=std::make_unique<QDBusInterface>("org.kde.KWin","/Gikey","org.gikey.Input",bus);
             QDBusReply<QString> r=guard->call("Snapshot");if(r.isValid())break;guard.reset();QThread::msleep(20);
         }
         require(bool(guard),"KWin 어댑터 시작 실패");
         if(!readOnly){require(call<bool>("Configure",cfg.tapMs,cfg.holdMs,cfg.side),"Ctrl 트리거 설정 실패");own=true;}
     }catch(...){scripting->call("unloadScript",scriptName);loaded=false;throw;}
 }
-Backend::~Backend(){
+KdeBridge::~KdeBridge(){
     if(loaded||own){
-        QLockFile lock(QDir::homePath()+"/.cache/givim/adapter-init.lock");
+        QLockFile lock(QDir::homePath()+"/.cache/gikey/adapter-init.lock");
         if(lock.tryLock(5000)){if(own&&guard)guard->call("Disable");if(loaded&&scripting)scripting->call("unloadScript",scriptName);}
     }
 }
-QJsonObject Backend::snapshot(){return QJsonDocument::fromJson(call<QString>("Snapshot").toUtf8()).object();}
+QJsonObject KdeBridge::snapshot(){return QJsonDocument::fromJson(call<QString>("Snapshot").toUtf8()).object();}
+
+struct Backend::Private : KdeBridge {using KdeBridge::KdeBridge;};
+Backend::Backend(const Config &cfg,bool readOnly):d(std::make_unique<Private>(cfg,readOnly)){
+    if(!readOnly)require(QDBusConnection::sessionBus().connect("org.kde.KWin","/Gikey","org.gikey.Input","Event",this,SLOT(relay(QString,QString))),"KWin 이벤트 연결 실패");
+}
+Backend::~Backend(){QDBusConnection::sessionBus().disconnect("org.kde.KWin","/Gikey","org.gikey.Input","Event",this,SLOT(relay(QString,QString)));}
+QJsonObject Backend::snapshot(){return d->snapshot();}
+bool Backend::ready(){return d->call<bool>("Ready");}
+bool Backend::act(const QPointF &p,int wheel){return d->call<bool>("Act",p.x(),p.y(),wheel);}
+void Backend::cancel(){d->command("Cancel");}
+void Backend::heartbeat(){d->command("Heartbeat");}

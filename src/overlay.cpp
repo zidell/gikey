@@ -3,18 +3,27 @@
 #include <QPainter>
 #include <algorithm>
 #include <QWindow>
+#ifdef GIKEY_KDE
 #include <window.h>
+#else
+#include "platform/native.h"
+#endif
 Overlay::Overlay(QScreen *screen,const Config &config,bool preview):screen(screen),cfg(config),demo(preview){
-    setWindowTitle("Givim");
+    setWindowTitle("Gikey");
     setWindowFlags(Qt::FramelessWindowHint|Qt::Tool|Qt::WindowStaysOnTopHint|Qt::WindowDoesNotAcceptFocus|Qt::WindowTransparentForInput);
     setAttribute(Qt::WA_TranslucentBackground);setAttribute(Qt::WA_ShowWithoutActivating);winId();windowHandle()->setScreen(screen);
-    if(!preview){auto layer=LayerShellQt::Window::get(windowHandle());layer->setScope("givim");layer->setLayer(LayerShellQt::Window::LayerOverlay);
+#ifdef GIKEY_KDE
+    if(!preview){auto layer=LayerShellQt::Window::get(windowHandle());layer->setScope("gikey");layer->setLayer(LayerShellQt::Window::LayerOverlay);
         layer->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);layer->setExclusiveZone(0);layer->setActivateOnShow(false);
         layer->setAnchors(LayerShellQt::Window::Anchors(LayerShellQt::Window::AnchorTop)|LayerShellQt::Window::AnchorLeft);}
+#endif
     setGeometry(screen->geometry());
     // Map an empty transparent surface once. No map/unmap on hint transitions,
     // hence no compositor window-added fade/zoom animation for those transitions.
     show();
+#ifndef GIKEY_KDE
+    if(!preview)configureNativeOverlay(this);
+#endif
 }
 void Overlay::display(const QVector<Target> &items,const QString &p,const QString &s,const std::optional<Target> &chosen){targets=items;prefix=p;status=s;selected=chosen;update();}
 void Overlay::clear(){targets.clear();prefix.clear();status.clear();selected.reset();update();}

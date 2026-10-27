@@ -7,6 +7,7 @@
 #include <QVector>
 #include <stdexcept>
 struct Config {
+    QString triggerLabel="Ctrl";
     QString alphabet="qwerasdfzxcv", side="either", up="d", down="f";
     int tapMs=320,holdMs=220,timeoutMs=1200,steps=3,fontSize=10,paddingX=4,paddingY=2,borderWidth=2;
     double matchedOpacity=.3;
@@ -25,3 +26,4 @@ QJsonArray rectToJson(const QRectF &r);
 QVector<Target> cleanAndAssign(QVector<Target> targets,const QString &alphabet);
 QRectF clipToViewport(const QRectF &element,const QRectF &parentClip);
 inline void require(bool ok,const QString &message){if(!ok)throw std::runtime_error(message.toStdString());}
+void saveConfig(const QString &path,const Config &config);

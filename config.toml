@@ -21,3 +21,12 @@ matched_opacity = 0.3
 scroll_border_width = 2
 click_color = "#ffdf64"
 scroll_color = "#69c9ff"
+
+[platform.linux]
+trigger = "double_ctrl"
+
+[platform.windows]
+trigger = "double_ctrl"
+
+[platform.macos]
+trigger = "double_cmd"
