@@ -18,5 +18,11 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     session.cancel();NativeKey expired;expired.code=29;expired.down=true;require(!session.key(expired,800,false),"Expired lease consumed key");expired.down=false;expired.up=true;session.key(expired,830,false);expired.down=true;expired.up=false;session.key(expired,900,false);expired.down=false;expired.up=true;session.key(expired,930,false);require(session.state()==0,"Expired lease armed mode");
     QJsonArray displays{QJsonObject{{"native",rectToJson({-1920,0,1920,1080})},{"logical",rectToJson({-1920,0,1920,1080})}},QJsonObject{{"native",rectToJson({0,0,3840,2160})},{"logical",rectToJson({0,0,1920,1080})}}};
     auto scaled=nativeToLogical({400,200,200,100},displays);require(scaled==QRectF(200,100,100,50),"DPI rectangle mapping failed");require(logicalToNative({250,125},displays)==QPointF(500,250),"DPI point mapping failed");require(nativeToLogical({-1800,100,300,50},displays)==QRectF(-1800,100,300,50),"Negative screen mapping failed");
+    auto doc=documentToViewport({334,65,2226,1375},{239,47,1590,982},{});
+    auto button=doc.mapRect(QRectF{422,309,159,78});require(std::abs(button.x()-301.857)<.01&&std::abs(button.y()-221.286)<.01,"Chromium mixed coordinate mapping failed");
+    auto negative=documentToViewport({-2240,140,1400,700},{-1600,100,1000,500},{});
+    require(negative.mapRect(QRectF{-2100,280,140,70})==QRectF(-1500,200,100,50),"Document mapping on negative origins failed");
+    require(documentToViewport({10,20,500,300},{10,20,500,300},{}).isIdentity(),"Logical document coordinates were scaled twice");
+    bool rejected=false;try{documentToViewport({0,0,1400,900},{0,0,1000,500},{});}catch(...){rejected=true;}require(rejected,"Inconsistent document scale should be rejected");
     puts("PASS: native session, Escape/loading, releases, window changes, mixed DPI and negative origins");return 0;
 }catch(const std::exception &e){fprintf(stderr,"FAIL: %s\n",e.what());return 1;}}

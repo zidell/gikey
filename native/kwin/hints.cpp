@@ -19,7 +19,7 @@
 #include <linux/input-event-codes.h>
 #include "tap_detector.h"
 using namespace KWin;
-class Hints : public QObject, public InputEventFilter {
+class GikeyInputAdapter : public QObject, public InputEventFilter {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.gikey.Input")
     QElapsedTimer clock, lease;
@@ -56,12 +56,13 @@ class Hints : public QObject, public InputEventFilter {
         }
     }
 public:
-    Hints():InputEventFilter(InputFilterOrder::VirtualTerminal){
+    GikeyInputAdapter():InputEventFilter(InputFilterOrder::VirtualTerminal){
         clock.start();input()->installInputEventFilter(this);
-        QDBusConnection::sessionBus().registerObject("/Gikey",this,QDBusConnection::ExportAllSlots|QDBusConnection::ExportAllSignals);
+        if(!QDBusConnection::sessionBus().registerObject("/Gikey",this,QDBusConnection::ExportAllSlots|QDBusConnection::ExportAllSignals))qWarning("Gikey: failed to register input adapter");
+        else qInfo("Gikey: input adapter registered");
         auto t=new QTimer(this);connect(t,&QTimer::timeout,this,[this]{if(mode&&(!live()||expected!=identity()))cancel(live()?"window-changed":"lease");});t->start(40);
     }
-    ~Hints() override {QDBusConnection::sessionBus().unregisterObject("/Gikey");}
+    ~GikeyInputAdapter() override {QDBusConnection::sessionBus().unregisterObject("/Gikey");}
     bool keyboardKey(KeyboardKeyEvent *e) override {
         if(injecting)return false;
         const uint scan=e->nativeScanCode;
@@ -138,9 +139,9 @@ public Q_SLOTS:
         injecting=false;return true;
     }
 };
-class Extension : public QQmlExtensionPlugin {
+class GikeyQmlPlugin : public QQmlExtensionPlugin {
     Q_OBJECT
     Q_PLUGIN_METADATA(IID QQmlExtensionInterface_iid)
-public:void registerTypes(const char *uri) override {qmlRegisterType<Hints>(uri,1,0,"Hints");}
+public:void registerTypes(const char *uri) override {qInfo("Gikey: registering QML types for %s",uri);qmlRegisterType<GikeyInputAdapter>(uri,1,0,"Hints");}
 };
 #include "hints.moc"

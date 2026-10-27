@@ -2,6 +2,8 @@
 #pragma once
 #include "core.h"
 #include <QJsonArray>
+#include <QTransform>
+#include <cmath>
 // Windows accessibility and SendInput use physical pixels; Qt uses per-screen
 // logical coordinates. Never apply one global scale across mixed-DPI monitors.
 inline QRectF nativeToLogical(const QRectF &native,const QJsonArray &displays){
@@ -15,4 +17,15 @@ inline QRectF nativeToLogical(const QRectF &native,const QJsonArray &displays){
 inline QPointF logicalToNative(const QPointF &point,const QJsonArray &displays){
     for(auto v:displays){auto d=v.toObject();auto n=rectFromJson(d["native"]),l=rectFromJson(d["logical"]);if(l.contains(point)&&!n.isEmpty())return {n.x()+(point.x()-l.x())*n.width()/l.width(),n.y()+(point.y()-l.y())*n.height()/l.height()};}
     throw std::runtime_error("입력 좌표의 모니터를 찾지 못했습니다");
+}
+
+// A browser renderer can use device pixels inside a logical native viewport.
+// Only infer that boundary when both dimensions agree on one scale.
+inline QTransform documentToViewport(const QRectF &native,const QRectF &viewport,const QTransform &current){
+    if(native.isEmpty()||viewport.isEmpty())return current;
+    auto mapped=current.mapRect(native);
+    if(mapped.width()<=viewport.width()+3&&mapped.height()<=viewport.height()+3)return current;
+    auto scale=viewport.width()/native.width(),other=viewport.height()/native.height();
+    require(scale>=.125&&scale<=8&&std::abs(scale-other)*native.height()<=3,"웹 접근성 좌표 배율을 확인하지 못했습니다");
+    return QTransform(scale,0,0,scale,viewport.x()-native.x()*scale,viewport.y()-native.y()*scale);
 }

@@ -50,6 +50,11 @@ KdeBridge::KdeBridge(const Config &cfg,bool readOnly){
         QDBusInterface script("org.kde.KWin","/Scripting/Script"+QString::number(sid.value()),"org.kde.kwin.Script",bus);
         auto reply=script.call("run");require(reply.type()!=QDBusMessage::ErrorMessage,"KWin 스크립트 실행 실패: "+reply.errorMessage());
         for(int i=0;i<80;++i){
+            // KWin versions allocating IDs from scripts.size() can reuse a
+            // still-registered /ScriptN after an earlier script was removed.
+            // The per-ID run call then reaches another script. The public
+            // start method runs pending enabled scripts, including ours.
+            if(i==10){logEvent("backend.script_start_fallback",{{"script_id",sid.value()},{"reason","adapter_not_registered"}},"warning");scripting->call("start");}
             guard=std::make_unique<QDBusInterface>("org.kde.KWin","/Gikey","org.gikey.Input",bus);
             QDBusReply<QString> r=guard->call("Snapshot");if(r.isValid())break;guard.reset();QThread::msleep(20);
         }

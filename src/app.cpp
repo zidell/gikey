@@ -74,7 +74,7 @@ void App::request(const std::optional<Target> &target){
 void App::receive(){
     buffer+=worker.readAllStandardOutput();
     while(buffer.contains('\n')){
-        auto n=buffer.indexOf('\n');auto line=buffer.left(n);buffer.remove(0,n+1);auto data=QJsonDocument::fromJson(line).object();
+        auto n=buffer.indexOf('\n');auto line=buffer.left(n);buffer.remove(0,n+1);const auto data=QJsonDocument::fromJson(line).object();
         if(data["ready"].toBool()){workerReady=true;report("준비 · "+cfg.triggerLabel+" 두 번 탭");continue;}
         if(!busy||data["request_id"].toString()!=currentRequestId){logEvent("worker.stale_reply",{{"request_id",data["request_id"]}},"warning");continue;}
         logEvent("query.reply",{{"request_id",currentRequestId},{"error",data["error"]},{"error_code",data["error_code"]},{"query_ms",data["query_ms"]},{"visited",data["visited"]},{"raw_targets",data["targets"].toArray().size()}},data.contains("error")?"error":"debug");busy=false;timeout.stop();
