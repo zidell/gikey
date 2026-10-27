@@ -1,0 +1,23 @@
+# 같은 쪽 Ctrl을 두 번 탭. 기존 Ctrl+C 등은 원래 앱으로 전달.
+trigger = "double_ctrl"
+alphabet = "qwerasdfzxcv"
+ctrl_side = "either" # left / right / either
+
+[timing]
+double_tap_ms = 320
+max_hold_ms = 220
+recognition_timeout_ms = 1200
+
+[scroll]
+up = "d"
+down = "f"
+steps = 3
+
+[appearance]
+font_size = 10 # 이전 12에서 두 단계 축소 (pt)
+padding_x = 4
+padding_y = 2
+matched_opacity = 0.3
+scroll_border_width = 2
+click_color = "#ffdf64"
+scroll_color = "#69c9ff"

@@ -1,0 +1,8 @@
+/build/
+/cmake-build-*/
+/.cache/
+*.user
+*.log
+__pycache__/
+*.pyc
+.venv/
