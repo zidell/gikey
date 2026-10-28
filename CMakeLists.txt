@@ -48,6 +48,8 @@ target_link_libraries(gikey PRIVATE gikey-core gikey-native Qt6::Widgets Qt6::Ne
 target_compile_definitions(gikey PRIVATE GIKEY_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 if(APPLE)
   set_source_files_properties(src/platform/accessibility_macos.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  target_sources(gikey PRIVATE platform/macos/gikey.icns)
+  set_source_files_properties(platform/macos/gikey.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
   set_target_properties(gikey PROPERTIES MACOSX_BUNDLE TRUE MACOSX_BUNDLE_INFO_PLIST "${CMAKE_SOURCE_DIR}/platform/macos/Info.plist.in")
   add_custom_command(TARGET gikey POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_DIR:gikey>/Contents/Resources"

@@ -8,13 +8,41 @@
 #include <QSet>
 namespace {
 QString semanticRole(const QString &role){
-    static const QHash<QString,QString> roles={{"AXButton","button"},{"AXPopUpButton","combo box"},{"AXMenuButton","button"},{"AXCheckBox","check box"},{"AXRadioButton","radio button"},{"AXTextField","entry"},{"AXTextArea","entry"},{"AXComboBox","combo box"},{"AXLink","link"},{"AXMenuItem","menu item"},{"AXIncrementor","spin button"},{"AXDisclosureTriangle","button"},{"AXTab","page tab"},{"AXScrollArea","scroll pane"}};
+    static const QHash<QString,QString> roles={{"AXButton","button"},{"AXPopUpButton","combo box"},{"AXMenuButton","button"},{"AXCheckBox","check box"},{"AXRadioButton","radio button"},{"AXTextField","entry"},{"AXTextArea","entry"},{"AXComboBox","combo box"},{"AXLink","link"},{"AXMenuItem","menu item"},{"AXIncrementor","spin button"},{"AXDisclosureTriangle","button"},{"AXTab","page tab"},{"AXScrollArea","scroll pane"},{"AXRow","table row"},{"AXCell","table cell"},{"AXListItem","list item"},{"AXOutlineRow","tree item"},{"AXSlider","slider"},{"AXSwitch","check box"}};
     return roles.value(role);
+}
+QString semanticRole(AXUIElementRef node){
+    auto subrole=axText(node,kAXSubroleAttribute,true);
+    if(QStringList{"AXCloseButton","AXMinimizeButton","AXZoomButton","AXFullScreenButton"}.contains(subrole))return "title bar button";
+    return semanticRole(axText(node,kAXRoleAttribute));
+}
+
+bool settable(AXUIElementRef node,CFStringRef attribute){
+    Boolean value=false;return AXUIElementIsAttributeSettable(node,attribute,&value)==kAXErrorSuccess&&value;
+}
+AccessibilityCapabilities capabilities(AXUIElementRef node,bool enabled,bool visible,bool hasChildren,bool root){
+    AccessibilityCapabilities c;c.enabled=enabled;c.visible=visible;c.hasChildren=hasChildren;c.root=root;
+    CFArrayRef names=nullptr;
+    if(AXUIElementCopyActionNames(node,&names)==kAXErrorSuccess&&names){
+        CFRef<CFArrayRef> owned(names);
+        for(CFIndex i=0;i<CFArrayGetCount(names);++i){auto name=CFArrayGetValueAtIndex(names,i);
+            c.invokable|=CFEqual(name,kAXPressAction)||CFEqual(name,kAXPickAction)||CFEqual(name,kAXConfirmAction);
+            c.adjustable|=CFEqual(name,kAXIncrementAction)||CFEqual(name,kAXDecrementAction);
+        }
+    }
+    // Query support only: collection must never perform an action or set a value.
+    c.selectable=settable(node,kAXSelectedAttribute);
+    c.editable=settable(node,kAXValueAttribute);
+    c.focusable=settable(node,kAXFocusedAttribute);
+    return c;
 }
 QRectF viewport(AXUIElementRef node,const QRectF &area){
     QRectF result=area;
     for(auto attribute:{kAXVerticalScrollBarAttribute,kAXHorizontalScrollBarAttribute}){
-        auto bar=axAttribute(node,attribute);if(!bar||CFGetTypeID(bar.get())!=AXUIElementGetTypeID())continue;auto element=(AXUIElementRef)bar.get();if(axBool(element,kAXHiddenAttribute,false))continue;
+        // Scrollbar references are optional viewport decoration. Some native
+        // providers return AXFailure for an absent/overlay scrollbar instead of
+        // NoValue; this must not abort discovery of the scroll area's children.
+        auto bar=axAttribute(node,attribute,true);if(!bar||CFGetTypeID(bar.get())!=AXUIElementGetTypeID())continue;auto element=(AXUIElementRef)bar.get();if(axBool(element,kAXHiddenAttribute,false))continue;
         auto b=axBounds(element).intersected(area);if(b.isEmpty())continue;
         if(attribute==kAXVerticalScrollBarAttribute&&b.height()>area.height()*.7&&b.left()>area.center().x())result.setRight(std::min(result.right(),b.left()));
         if(attribute==kAXHorizontalScrollBarAttribute&&b.width()>area.width()*.7&&b.top()>area.center().y())result.setBottom(std::min(result.bottom(),b.top()));
@@ -24,43 +52,72 @@ QRectF viewport(AXUIElementRef node,const QRectF &area){
 }
 struct Accessibility::Private {
     CFRef<AXUIElementRef> system,root;
-    QHash<QString,CFRef<AXUIElementRef>> nodes;
+    struct Stored {CFRef<AXUIElementRef> node;AccessibilityCapabilities capabilities;QString semantic;};
+    QHash<QString,Stored> nodes;
     QElapsedTimer timer;
     int budget=1000,visited=0;
     Private():system(AXUIElementCreateSystemWide()){AXUIElementSetMessagingTimeout(system.get(),.12f);}
     void check(){require(timer.elapsed()<budget&&visited<5000,"macOS 접근성 조회 제한에 도달했습니다");}
     CFRef<AXUIElementRef> currentRoot(const QJsonObject &w){
-        require(AXIsProcessTrusted(),"손쉬운 사용 권한이 필요합니다");auto front=NSWorkspace.sharedWorkspace.frontmostApplication;require(front&&front.processIdentifier==w["pid"].toInt(),"활성 앱이 변경되었습니다");auto window=axFocusedWindow(front.processIdentifier);return axContentRoot(window.get());
+        require(AXIsProcessTrusted(),"손쉬운 사용 권한이 필요합니다");
+        // Verify the requested application's live AXFrontmost state. The headless
+        // worker cannot rely on NSWorkspace's AppKit notification cache, and the
+        // system-wide AXFocusedApplication query can fail with CannotComplete.
+        auto pid=w["pid"].toInt();require(pid>0,"활성 앱이 변경되었습니다");
+        CFRef<AXUIElementRef> front(AXUIElementCreateApplication(pid));AXUIElementSetMessagingTimeout(front.get(),.12f);
+        require(axBool(front.get(),kAXFrontmostAttribute,false),"활성 앱이 변경되었습니다");
+        auto window=axFocusedWindow(pid);return axContentRoot(window.get());
     }
     QJsonObject collect(const QJsonObject &w){
         root=currentRoot(w);nodes.clear();auto box=axBounds(root.get());auto expected=rectFromJson(w["clientBox"]);
         require(!box.isEmpty()&&expected.adjusted(-4,-4,4,4).contains(box),"활성 창의 AX 좌표가 변경되었습니다");
         struct Pending{CFRef<AXUIElementRef> node;QString path;QStringList ancestors;QRectF clip;int depth;};
         QVector<Pending> pending{{root,"0",{},expected,0}};QVector<Target> targets;
+        int invokable=0,selectable=0,editable=0,adjustable=0,focusable=0,structuralFocus=0,clicks=0,stale=0;
         while(!pending.isEmpty()){
-            check();auto item=pending.takeLast();++visited;auto node=item.node;bool hidden=axBool(node.get(),kAXHiddenAttribute,false);if(hidden)continue;
-            auto role=axText(node.get(),kAXRoleAttribute),semantic=semanticRole(role);auto raw=axBounds(node.get());auto clip=item.clip;
+            check();auto item=pending.takeLast();++visited;auto node=item.node;try {bool hidden=axBool(node.get(),kAXHiddenAttribute,false);if(hidden)continue;
+            // Geometry can realize lazy native item proxies; read their role afterwards.
+            auto raw=axBounds(node.get());auto clip=item.clip;
             if(!raw.isEmpty()){clip=clipToViewport(raw,clip);if(clip.isEmpty())continue;}
-            QString id=QString::number(w["pid"].toInt())+":"+item.path;
-            if(!semantic.isEmpty()&&axBool(node.get(),kAXEnabledAttribute,true)&&!raw.isEmpty()&&clip.width()>=3&&clip.height()>=3){
-                Target t;t.id=id;t.role=semantic;t.name=axName(node.get());t.box=clip;t.ancestors=item.ancestors;
-                if(role=="AXScrollArea")t.kind="scroll";targets.append(t);nodes.insert(id,node);
-            }
-            // AXVisibleChildren avoids enumerating thousands of offscreen rows
-            // when a provider implements it; geometry remains the final filter.
             auto children=axAttribute(node.get(),kAXVisibleChildrenAttribute);if(!children)children=axAttribute(node.get(),kAXChildrenAttribute);
-            if(!children||CFGetTypeID(children.get())!=CFArrayGetTypeID())continue;
-            auto array=(CFArrayRef)children.get();CFIndex count=CFArrayGetCount(array);require(count<=1500&&(item.depth<40||count==0),"macOS 접근성 트리 크기 제한");
-            if(role=="AXScrollArea")clip=viewport(node.get(),clip);
+            CFArrayRef array=children&&CFGetTypeID(children.get())==CFArrayGetTypeID()?(CFArrayRef)children.get():nullptr;
+            CFIndex count=array?CFArrayGetCount(array):0;require(count<=1500&&(item.depth<40||count==0),"macOS 접근성 트리 크기 제한");
+            auto role=axText(node.get(),kAXRoleAttribute),semantic=semanticRole(node.get());
+            QString id=QString::number(w["pid"].toInt())+":"+item.path;
+            auto childClip=role=="AXScrollArea"?viewport(node.get(),clip):clip;
             auto ancestors=item.ancestors;ancestors.append(id);
-            for(CFIndex i=count;i>0;--i){auto value=CFArrayGetValueAtIndex(array,i-1);if(CFGetTypeID(value)==AXUIElementGetTypeID())pending.append({CFRef<AXUIElementRef>((AXUIElementRef)CFRetain(value)),item.path+"/"+QString::number(i-1),ancestors,clip,item.depth+1});}
+            // Optional metadata on this node must not discard its known children.
+            for(CFIndex i=count;i>0;--i){auto value=CFArrayGetValueAtIndex(array,i-1);if(CFGetTypeID(value)==AXUIElementGetTypeID())pending.append({CFRef<AXUIElementRef>((AXUIElementRef)CFRetain(value)),item.path+"/"+QString::number(i-1),ancestors,childClip,item.depth+1});}
+            if(axBool(node.get(),kAXEnabledAttribute,true)&&!raw.isEmpty()&&clip.width()>=3&&clip.height()>=3){
+                auto c=capabilities(node.get(),true,true,count>0,item.depth==0);bool click=isClickCandidate(c),scroll=role=="AXScrollArea";
+                invokable+=c.invokable;selectable+=c.selectable;editable+=c.editable;adjustable+=c.adjustable;focusable+=c.focusable;
+                structuralFocus+=c.focusable&&(c.hasChildren||c.root)&&!c.invokable&&!c.selectable&&!c.editable&&!c.adjustable;
+                if(click||scroll){
+                    if(semantic.isEmpty())semantic="button";
+                    Target t;t.id=id;t.role=semantic;t.name=axName(node.get());t.box=clip;t.ancestors=item.ancestors;
+                    nodes.insert(id,{node,c,semantic});
+                    if(click){targets.append(t);++clicks;}
+                    if(scroll){t.kind="scroll";targets.append(t);}
+                }
+            }
+            } catch(const AXInvalidElement &) {if(item.depth==0)throw;++stale;}
         }
-        require(CFEqual(root.get(),currentRoot(w).get()),"활성 창이 변경되었습니다");QJsonArray result;for(auto &t:targets)result.append(t.json());return {{"targets",result},{"visited",visited},{"query_ms",timer.elapsed()}};
+        require(CFEqual(root.get(),currentRoot(w).get()),"활성 창이 변경되었습니다");QJsonArray result;for(auto &t:targets)result.append(t.json());
+        return {{"targets",result},{"visited",visited},{"query_ms",timer.elapsed()},{"diagnostics",QJsonObject{{"invokable",invokable},{"selectable",selectable},{"editable",editable},{"adjustable",adjustable},{"focusable",focusable},{"structural_focus_excluded",structuralFocus},{"click_targets",clicks},{"stale_elements",stale}}}};
     }
     QJsonObject validate(const QJsonObject &w,const Target &wanted){
-        require(nodes.contains(wanted.id)&&root&&CFEqual(root.get(),currentRoot(w).get()),"대상의 활성 창이 변경되었습니다");auto node=nodes[wanted.id],current=node;auto clip=rectFromJson(w["clientBox"]);QRectF raw;int depth=0;bool reached=false;
-        while(current){check();require(!axBool(current.get(),kAXHiddenAttribute,false),"대상이 숨겨졌습니다");auto r=axBounds(current.get());auto semantic=semanticRole(axText(current.get(),kAXRoleAttribute));
-            if(depth==0){require(axBool(current.get(),kAXEnabledAttribute,true)&&axName(current.get())==wanted.name&&semantic==wanted.role,"대상이 변경되었습니다");raw=r;}
+        require(nodes.contains(wanted.id)&&root&&CFEqual(root.get(),currentRoot(w).get()),"대상의 활성 창이 변경되었습니다");auto stored=nodes[wanted.id];auto node=stored.node,current=node;auto clip=rectFromJson(w["clientBox"]);QRectF raw;int depth=0;bool reached=false;
+        while(current){check();require(!axBool(current.get(),kAXHiddenAttribute,false),"대상이 숨겨졌습니다");auto r=axBounds(current.get());auto semantic=semanticRole(current.get());
+            if(depth==0){
+                auto children=axAttribute(current.get(),kAXVisibleChildrenAttribute);if(!children)children=axAttribute(current.get(),kAXChildrenAttribute);
+                bool hasChildren=children&&CFGetTypeID(children.get())==CFArrayGetTypeID()&&CFArrayGetCount((CFArrayRef)children.get())>0;
+                auto c=capabilities(current.get(),axBool(current.get(),kAXEnabledAttribute,true),true,hasChildren,CFEqual(current.get(),root.get()));
+                if(semantic.isEmpty())semantic="button";
+                require(c.enabled&&axName(current.get())==wanted.name&&semantic==stored.semantic&&semantic==wanted.role,"대상이 변경되었습니다");
+                if(wanted.kind=="scroll")require(semantic=="scroll pane","스크롤 대상이 변경되었습니다");
+                else require(isClickCandidate(c)&&c.interactionClass()==stored.capabilities.interactionClass(),"대상의 상호작용 방식이 변경되었습니다");
+                raw=r;
+            }
             if(!r.isEmpty()){
                 if(semantic=="scroll pane"&&depth>0)r=viewport(current.get(),r);
                 clip=clipToViewport(r,clip);require(!clip.isEmpty(),"대상이 viewport 밖에 있습니다");

@@ -51,12 +51,14 @@ void Overlay::paintEvent(QPaintEvent *){
         // Anchors are the target's upper-left and the scroll region's upper-right.
         bool compact=!scroll&&(t.role=="title bar button"||(r.width()<=40&&r.height()<=40));
         double x=scroll?r.right()-tw-3:r.left(),y=r.top();
-        if(compact){x=r.center().x()-tw/2;y=r.bottom()-th/2;if(y+th>height())y=r.top()-th/2;}
+        // Small controls keep their icon visible below the label: center the
+        // hint on the control's top edge, half above and half inside it.
+        if(compact){x=r.center().x()-tw/2;y=r.top()-th/2;}
         QRectF label(std::clamp(x,0.,std::max(0.,width()-tw)),std::clamp(y,0.,std::max(0.,height()-th)),tw,th);
         // Never drift far from the target to resolve collisions. Test adjacent
         // positions inside its top edge, otherwise preserve the requested anchor.
         auto overlaps=[&](const QRectF &box){return std::any_of(labels.cbegin(),labels.cend(),[&](auto &b){return box.adjusted(-1,-1,1,1).intersects(b);});};
-        if(overlaps(label)){for(int n=1;n<=3;++n){auto next=label.translated(scroll?-n*(tw+2):n*(tw+2),0);if((compact?QRectF(rect()).contains(next):r.contains(next))&&!overlaps(next)){label=next;break;}}}
+        if(!compact&&overlaps(label)){for(int n=1;n<=3;++n){auto next=label.translated(scroll?-n*(tw+2):n*(tw+2),0);if(r.contains(next)&&!overlaps(next)){label=next;break;}}}
         labels.append(label);QColor color=scroll?cfg.scrollColor:(newTab?QColor("#ff9b40"):cfg.clickColor);
         p.setBrush(color);p.setPen(QPen(QColor("#202020"),1));p.drawRoundedRect(label,3,3);
         double baseline=label.y()+cfg.paddingY-inkBounds.top(),cursor=label.x()+cfg.paddingX;
