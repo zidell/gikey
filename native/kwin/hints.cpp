@@ -80,6 +80,10 @@ public:
             if(down){cancel("key-during-query");}return false;
         }
         if(mode>=2){
+            if(e->key!=Qt::Key_Escape&&e->key!=Qt::Key_Backspace&&letter(scan).isEmpty()){
+                if(down)cancel("unsupported-key");
+                return false; // Preserve modifiers for compositor shortcuts.
+            }
             if(down){
                 swallowed.insert(scan);
                 if(e->key==Qt::Key_Escape){cancel("escape");}

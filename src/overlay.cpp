@@ -13,7 +13,9 @@ Overlay::Overlay(QScreen *screen,const Config &config,bool preview):screen(scree
     setWindowFlags(Qt::FramelessWindowHint|Qt::Tool|Qt::WindowStaysOnTopHint|Qt::WindowDoesNotAcceptFocus|Qt::WindowTransparentForInput);
     setAttribute(Qt::WA_TranslucentBackground);setAttribute(Qt::WA_ShowWithoutActivating);winId();windowHandle()->setScreen(screen);
 #ifdef GIKEY_KDE
-    if(!preview){auto layer=LayerShellQt::Window::get(windowHandle());layer->setScope("gikey");layer->setLayer(LayerShellQt::Window::LayerOverlay);
+    // KWin maps an unknown scope to NormalWindow. A persistent transparent
+    // surface must not be picked instead of the app by window-move gestures.
+    if(!preview){auto layer=LayerShellQt::Window::get(windowHandle());layer->setScope("tooltip");layer->setLayer(LayerShellQt::Window::LayerOverlay);
         layer->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);layer->setExclusiveZone(0);layer->setActivateOnShow(false);
         layer->setAnchors(LayerShellQt::Window::Anchors(LayerShellQt::Window::AnchorTop)|LayerShellQt::Window::AnchorLeft);}
 #endif

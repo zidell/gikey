@@ -19,6 +19,10 @@ bool InputSession::key(const NativeKey &e,qint64 now,bool enabled){
         if(e.down)cancel("key-during-query");return false;
     }
     if(mode>=2){
+        if(!e.escape&&!e.backspace&&e.letter.isEmpty()){
+            if(e.down)cancel("unsupported-key");
+            return false;
+        }
         if(e.down){swallowed.insert(e.code);
             if(e.escape)cancel("escape");
             else if(e.backspace)emitEvent("key","backspace");

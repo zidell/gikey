@@ -24,5 +24,8 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     require(negative.mapRect(QRectF{-2100,280,140,70})==QRectF(-1500,200,100,50),"Document mapping on negative origins failed");
     require(documentToViewport({10,20,500,300},{10,20,500,300},{}).isIdentity(),"Logical document coordinates were scaled twice");
     bool rejected=false;try{documentToViewport({0,0,1400,900},{0,0,1000,500},{});}catch(...){rejected=true;}require(rejected,"Inconsistent document scale should be rejected");
-    puts("PASS: native session, Escape/loading, releases, window changes, mixed DPI and negative origins");return 0;
+    key(29,true,1000);key(29,false,1030);key(29,true,1100);key(29,false,1130);require(session.ready(),"Modifier regression setup failed");
+    require(!key(125,true,1150)&&session.state()==0,"Meta press must cancel hints and reach window manager");
+    require(!key(125,false,1160),"Meta release must reach window manager");
+    puts("PASS: native session, Escape/loading, releases, modifier passthrough, window changes, mixed DPI and negative origins");return 0;
 }catch(const std::exception &e){fprintf(stderr,"FAIL: %s\n",e.what());return 1;}}

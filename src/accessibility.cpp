@@ -23,8 +23,8 @@
 template<typename T> using Ref=std::shared_ptr<T>;
 template<typename T> Ref<T> owned(T *p){return Ref<T>(p,[](T *v){if(v)g_object_unref(v);});}
 template<typename F> auto checked(F f){GError *error=nullptr;auto value=f(&error);if(error){QString s=QString::fromUtf8(error->message);g_error_free(error);throw std::runtime_error(s.toStdString());}return value;}
-static QRectF bounds(AtspiComponent *c){
-    auto r=checked([&](GError **e){return atspi_component_get_extents(c,ATSPI_COORD_TYPE_SCREEN,e);});
+static QRectF bounds(AtspiComponent *c,AtspiCoordType coordinates=ATSPI_COORD_TYPE_SCREEN){
+    auto r=checked([&](GError **e){return atspi_component_get_extents(c,coordinates,e);});
     require(r,"접근성 좌표 조회 실패");QRectF b(r->x,r->y,r->width,r->height);g_free(r);return b;
 }
 static QString nodeName(AtspiAccessible *node){auto p=checked([&](GError **e){return atspi_accessible_get_name(node,e);});auto s=QString::fromUtf8(p);g_free(p);return s;}
@@ -42,6 +42,8 @@ struct Accessibility::Private {
     QHash<QString,QString> roleCache;
     QString cachedRole(AtspiAccessible *node){auto id=nodeId(node);auto it=roleCache.constFind(id);if(it!=roleCache.cend())return it.value();auto role=roleName(node);roleCache.insert(id,role);return role;}
     QPointF offset;
+    AtspiCoordType coordinates=ATSPI_COORD_TYPE_SCREEN;
+    QRectF nodeBounds(AtspiComponent *component){return bounds(component,coordinates);}
     QElapsedTimer timer;
     int budget=1000,visited=0;
     qint64 metadataNs=0,geometryNs=0,actionNs=0;
@@ -49,6 +51,9 @@ struct Accessibility::Private {
     QJsonObject diagnostics;QString errorCode="accessibility_query_failed";
     void check(){if(timer.elapsed()>=budget){errorCode="accessibility_query_timeout";throw std::runtime_error("접근성 조회 시간 제한에 도달했습니다");}if(visited>=5000){errorCode="accessibility_tree_limit";throw std::runtime_error("접근성 트리 조회 제한에 도달했습니다");}}
     void prepare(const QJsonObject &window){
+        // GTK4 on Wayland cannot supply global widget origins. Window-relative
+        // coordinates retain each tab/button's actual position within the client.
+        coordinates=window["app"].toString().contains("ghostty",Qt::CaseInsensitive)?ATSPI_COORD_TYPE_WINDOW:ATSPI_COORD_TYPE_SCREEN;
         QVector<Ref<AtspiAccessible>> roots;int matchedApps=0;QJsonArray applications;
         atspi_accessible_clear_cache_single(desktop.get());
         for(int i=0,n=childCount(desktop.get());i<n;++i){check();auto app=child(desktop.get(),i);if(!app)continue;
@@ -73,7 +78,7 @@ struct Accessibility::Private {
         if(matchedApps==0){errorCode="a11y_app_not_registered";throw std::runtime_error("현재 앱이 접근성 서비스에 등록되어 있지 않습니다");}
         if(roots.isEmpty()){errorCode="a11y_window_not_exposed";throw std::runtime_error("현재 앱에서 활성 접근성 창을 찾지 못했습니다");}
         errorCode="a11y_window_ambiguous";require(roots.size()==1,QString("활성 접근성 창이 여러 개입니다 (%1개)").arg(roots.size()));root=roots[0];
-        auto comp=owned(atspi_accessible_get_component_iface(root.get()));require(bool(comp),"활성 창의 접근성 좌표가 없습니다");auto r=bounds(comp.get());
+        auto comp=owned(atspi_accessible_get_component_iface(root.get()));require(bool(comp),"활성 창의 접근성 좌표가 없습니다");auto r=nodeBounds(comp.get());
         QRectF match;for(auto key:{"clientBox","box"}){auto b=rectFromJson(window[key]);if(std::abs(b.width()-r.width())<=3&&std::abs(b.height()-r.height())<=3){match=b;break;}}
         diagnostics["accessible_root_box"]=rectToJson(r);errorCode="a11y_geometry_mismatch";
         require(!match.isEmpty(),"접근성 좌표와 활성 창 배율이 일치하지 않습니다");offset=match.topLeft()-r.topLeft();
@@ -127,7 +132,7 @@ struct Accessibility::Private {
             if(comp&&!visible){logEvent("atspi.subtree_pruned",{{"reason","not_visible"},{"depth",item.depth},{"root",item.depth==0}},"debug");continue;}
             auto clip=item.clip;auto scrollChain=item.scrollAncestors;
             auto transform=item.transform;
-            if(comp){auto geometryStart=timer.nsecsElapsed();auto native=bounds(comp.get());geometryNs+=timer.nsecsElapsed()-geometryStart;
+            if(comp){auto geometryStart=timer.nsecsElapsed();auto native=nodeBounds(comp.get());geometryNs+=timer.nsecsElapsed()-geometryStart;
                 if(role=="document web"&&item.depth>0&&!native.isEmpty()&&!item.clip.isEmpty()){
                     // Chromium's UI uses logical coordinates while renderer
                     // documents may expose device pixels. Anchor the document
@@ -190,7 +195,7 @@ struct Accessibility::Private {
         auto node=nodes[wanted.id];auto current=node;auto clip=rectFromJson(window["clientBox"]);QRectF raw;int depth=0;
         while(current){check();atspi_accessible_clear_cache_single(current.get());auto s=owned(atspi_accessible_get_state_set(current.get()));
             auto component=owned(atspi_accessible_get_component_iface(current.get()));
-            if(component){require(isVisible(s.get()),"대상이 표시되지 않습니다");auto r=transforms.value(nodeId(current.get()),QTransform::fromTranslate(offset.x(),offset.y())).mapRect(bounds(component.get()));if(depth==0)raw=r;clip=clipToViewport(r,clip);require(!clip.isEmpty(),"대상이 viewport 밖에 있습니다");}
+            if(component){require(isVisible(s.get()),"대상이 표시되지 않습니다");auto r=transforms.value(nodeId(current.get()),QTransform::fromTranslate(offset.x(),offset.y())).mapRect(nodeBounds(component.get()));if(depth==0)raw=r;clip=clipToViewport(r,clip);require(!clip.isEmpty(),"대상이 viewport 밖에 있습니다");}
             if(depth==0)require(isEnabled(s.get())&&nodeName(current.get())==wanted.name&&roleName(current.get())==wanted.role,"대상이 변경되었습니다");
             if(nodeId(current.get())==nodeId(root.get()))break;
             current=owned(checked([&](GError **e){return atspi_accessible_get_parent(current.get(),e);}));require(++depth<=40,"대상 부모 조회 제한");
