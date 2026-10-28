@@ -20,12 +20,24 @@
 #include <wayland_server.h>
 #include <linux/input-event-codes.h>
 #include "tap_detector.h"
+#include "hint_shift.h"
+#include "held_scroll.h"
+#include "../../src/platform/web_navigation.h"
 using namespace KWin;
 class GikeyInputAdapter : public QObject, public InputEventFilter {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.gikey.Input")
     QElapsedTimer clock, lease;
     TapDetector taps;
+    HintShift hintShift;
+    HeldScroll webRepeat,scrollRepeat;
+    QString webHoldExpected,scrollUp="d",scrollDown="f",webUp="d",webDown="f",webClose="x",webBack="q",webPrevTab="w",webNextTab="e",webReopen="t",webReload="r";
+    bool webActionInFlight=false;
+    QString webExpected,queuedExpected;
+    PendingWebCommand pendingCommand;
+    WebInputQueue queuedWebKeys;
+    QJsonObject webContext;
+    QElapsedTimer webLease;
     bool injecting=false, enabled=false;
     int mode=0;
     QString expected;
@@ -68,7 +80,26 @@ class GikeyInputAdapter : public QObject, public InputEventFilter {
             {"clientBox",QJsonArray{c.x(),c.y(),c.width(),c.height()}},{"decorationTargets",decorationTargets(w)},{"popup",popup},{"menu",w!=workspace()->activeWindow()}};
     }
     QString identity() const {auto w=window();w.remove("title");return QString::fromUtf8(QJsonDocument(w).toJson(QJsonDocument::Compact));}
-    void cancel(QString reason=""){if(mode){diagnostic("input.cancel",{{"reason",reason},{"previous_mode",mode}});mode=0;events=QJsonArray{QJsonObject{{"type","cancel"}}};Q_EMIT Event("cancel",reason);}expected.clear();taps.reset();}
+    void clearWeb(bool stopHold=true){webLease.invalidate();webContext={};webExpected.clear();pendingCommand.clear();webActionInFlight=false;if(stopHold){webRepeat.reset();webHoldExpected.clear();queuedWebKeys.clear();queuedExpected.clear();}}
+    void cancel(QString reason=""){clearWeb();scrollRepeat.reset();hintShift.reset();if(mode){diagnostic("input.cancel",{{"reason",reason},{"previous_mode",mode}});mode=0;events=QJsonArray{QJsonObject{{"type","cancel"}}};Q_EMIT Event("cancel",reason);}expected.clear();taps.reset();}
+    void shortcutKeys(WebKeyAction action){
+        auto shortcut=linuxWebShortcut(action);if(shortcut.key.isEmpty())return;
+        auto key=shortcut.key=="tab"?KEY_TAB:shortcut.key=="left"?KEY_LEFT:shortcut.key=="t"?KEY_T:shortcut.key=="r"?KEY_R:KEY_W;
+        if(shortcut.control)input()->keyboard()->processKey(KEY_LEFTCTRL,KeyboardKeyState::Pressed,now());
+        if(shortcut.alt)input()->keyboard()->processKey(KEY_LEFTALT,KeyboardKeyState::Pressed,now());
+        if(shortcut.shift)input()->keyboard()->processKey(KEY_LEFTSHIFT,KeyboardKeyState::Pressed,now());
+        input()->keyboard()->processKey(key,KeyboardKeyState::Pressed,now());input()->keyboard()->processKey(key,KeyboardKeyState::Released,now());
+        if(shortcut.shift)input()->keyboard()->processKey(KEY_LEFTSHIFT,KeyboardKeyState::Released,now());
+        if(shortcut.alt)input()->keyboard()->processKey(KEY_LEFTALT,KeyboardKeyState::Released,now());
+        if(shortcut.control)input()->keyboard()->processKey(KEY_LEFTCTRL,KeyboardKeyState::Released,now());
+    }
+    uint letterScan(const QString &key) const {for(uint scan=KEY_Q;scan<=KEY_M;++scan)if(letter(scan)==key)return scan;return 0;}
+    void replayLetter(const QString &key){auto code=letterScan(key);if(!code)return;input()->keyboard()->processKey(code,KeyboardKeyState::Pressed,now());input()->keyboard()->processKey(code,KeyboardKeyState::Released,now());}
+    void flushQueuedText(bool all){
+        if(!queuedExpected.isEmpty()&&queuedExpected!=identity()){queuedWebKeys.clear();queuedExpected.clear();return;}
+        auto text=queuedWebKeys.takeText(all,webUp,webDown,webClose,webBack,webPrevTab,webNextTab,webReopen,webReload);for(auto letter:text)replayLetter(QString(letter));
+        if(queuedWebKeys.isEmpty())queuedExpected.clear();
+    }
     QString letter(uint scan) const {
         switch(scan){
 #define K(code, text) case KEY_##code:return text;
@@ -84,13 +115,34 @@ public:
         clock.start();input()->installInputEventFilter(this);
         if(!QDBusConnection::sessionBus().registerObject("/Gikey",this,QDBusConnection::ExportAllSlots|QDBusConnection::ExportAllSignals))qWarning("Gikey: failed to register input adapter");
         else qInfo("Gikey: input adapter registered");
-        auto t=new QTimer(this);connect(t,&QTimer::timeout,this,[this]{if(mode&&(!live()||expected!=identity()))cancel(live()?"window-changed":"lease");});t->start(40);
+        auto t=new QTimer(this);connect(t,&QTimer::timeout,this,[this]{
+            if(mode&&(!live()||expected!=identity()))cancel(live()?"window-changed":"lease");
+            if(webRepeat.code&&(!live()||mode||webHoldExpected!=identity()||!input()->keyboard()->pressedKeys().contains(webRepeat.code)))clearWeb();
+            if(webRepeat.due(clock.elapsed())&&!webActionInFlight&&pendingCommand.key.isEmpty()&&webLease.isValid()&&webLease.elapsed()<600&&webExpected==identity()){
+                pendingCommand.begin(letter(webRepeat.code),true,false);webLease.restart();webRepeat.repeated(clock.elapsed(),180);event("web-key",pendingCommand.key);
+            }
+            if(mode==3&&scrollRepeat.due(clock.elapsed())){scrollRepeat.repeated(clock.elapsed());event("key",letter(scrollRepeat.code));}
+        });t->start(20);
     }
     ~GikeyInputAdapter() override {QDBusConnection::sessionBus().unregisterObject("/Gikey");}
     bool keyboardKey(KeyboardKeyEvent *e) override {
         if(injecting)return false;
         const uint scan=e->nativeScanCode;
         bool down=e->state==KeyboardKeyState::Pressed, up=e->state==KeyboardKeyState::Released;
+        if((scan==KEY_LEFTSHIFT||scan==KEY_RIGHTSHIFT)&&(mode>=2||swallowed.contains(scan))){
+            bool first=down&&hintShift.press(scan);
+            bool plain=webUnmodified(input()->keyboard()->pressedKeys(),swallowed,scan);
+            if(down)swallowed.insert(scan);if(up){swallowed.remove(scan);hintShift.release(scan);}
+            if(first&&mode==2&&plain&&live()&&expected==identity())event("key","toggle-click");
+            if(!hintShift.held()){auto keys=hintShift.take();if(mode>=2&&live()&&expected==identity())for(auto &key:keys)event("key",key);}
+            return true;
+        }
+        if(up){
+            scrollRepeat.release(scan,clock.elapsed());webRepeat.release(scan,clock.elapsed());
+            if(!webRepeat.code)webHoldExpected.clear();
+            // Releasing a scroll key stops repetition, not ownership of the web
+            // context. A new opposite press can reuse an in-progress focus check.
+        }
         if(swallowed.contains(scan)){
             if(up)swallowed.remove(scan);
             return true;
@@ -111,10 +163,28 @@ public:
             if(down){
                 swallowed.insert(scan);
                 if(e->key==Qt::Key_Escape){cancel("escape");}
-                else if(e->key==Qt::Key_Backspace)event("key","backspace");
-                else {auto s=letter(scan);if(!s.isEmpty())event("key",s);else cancel();}
+                else if(e->key==Qt::Key_Backspace){if(hintShift.held())hintShift.deferred.append("backspace");else event("key","backspace");}
+                else {auto s=letter(scan);if(!s.isEmpty()){if(hintShift.held())hintShift.deferred.append(s);else event("key",s);}else cancel();}
             }
             return true;
+        }
+        if(down&&mode==0){
+            auto key=letter(scan);
+            auto route=webCapture(webLease.isValid()&&webLease.elapsed()<600,!pendingCommand.key.isEmpty()||webActionInFlight,
+                webKeyAction(key,webUp,webDown,webClose,webBack,webPrevTab,webNextTab,webReopen,webReload)!=WebKeyAction::None,
+                webUnmodified(input()->keyboard()->pressedKeys(),swallowed,scan),webExpected==identity());
+            if(route==WebCapture::Defer&&!key.isEmpty()){
+                bool scrolling=webScrollKey(key,webUp,webDown,webClose,webBack,webPrevTab,webNextTab,webReopen,webReload);
+                if(scrolling&&pendingCommand.isScroll()&&queuedWebKeys.isEmpty()&&!webActionInFlight)pendingCommand.redirectScroll(key);
+                else {queuedWebKeys.append(key);queuedExpected=webExpected;}
+                swallowed.insert(scan);
+                if(scrolling){webRepeat.press(scan,clock.elapsed());webHoldExpected=identity();}else {webRepeat.reset();webHoldExpected.clear();}
+                return true;
+            }
+            if(route==WebCapture::Command){
+                pendingCommand.begin(key,webScrollKey(key,webUp,webDown,webClose,webBack,webPrevTab,webNextTab,webReopen,webReload));if(webScrollKey(key,webUp,webDown,webClose,webBack,webPrevTab,webNextTab,webReopen,webReload)){webRepeat.press(scan,clock.elapsed());webHoldExpected=identity();}webLease.restart();swallowed.insert(scan);event("web-key",key);return true;
+            }
+            clearWeb();
         }
         bool otherHeld=false;
         for(auto k:input()->keyboard()->pressedKeys())if(k!=scan)otherHeld=true;
@@ -138,9 +208,14 @@ Q_SIGNALS:
 public Q_SLOTS:
     bool IsLive(){return live();}
     void Heartbeat(){lease.restart();events=QJsonArray{};}
-    bool Configure(int tapMs,int holdMs,QString ctrlSide){
+    bool Configure(int tapMs,int holdMs,QString ctrlSide,QString upKey,QString downKey,QString webBindings){
         if(tapMs<100||tapMs>1000||holdMs<50||holdMs>1000)return false;
-        taps.interval=tapMs;taps.hold=holdMs;taps.side=ctrlSide=="left"?1:ctrlSide=="right"?2:0;
+        auto bindings=QJsonDocument::fromJson(webBindings.toUtf8()).object();
+        auto up=bindings["up"].toString(),down=bindings["down"].toString(),close=bindings["close"].toString(),back=bindings["back"].toString();
+        auto prev=bindings["prev_tab"].toString(),next=bindings["next_tab"].toString(),reopen=bindings["reopen_tab"].toString(),reload=bindings["reload"].toString();
+        if(!validWebBindings(up,down,close,back,prev,next,reopen,reload))return false;
+        webUp=up;webDown=down;webClose=close;webBack=back;webPrevTab=prev;webNextTab=next;webReopen=reopen;webReload=reload;
+        scrollUp=upKey;scrollDown=downKey;taps.interval=tapMs;taps.hold=holdMs;taps.side=ctrlSide=="left"?1:ctrlSide=="right"?2:0;
         taps.reset();enabled=true;lease.start();diagnostic("input.configured",{{"tap_ms",tapMs},{"hold_ms",holdMs},{"side",ctrlSide}});return true;
     }
     QString Poll(){lease.restart();auto result=events;events=QJsonArray{};return QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Compact));}
@@ -148,7 +223,57 @@ public Q_SLOTS:
     bool Ready(){if(mode!=1||!live()||expected!=identity()){diagnostic("input.ready_rejected",{{"mode",mode},{"live",live()},{"same_window",expected==identity()}});return false;}mode=2;diagnostic("input.mode_ready");return true;}
     void Cancel(){cancel();}
     void Disable(){enabled=false;cancel();}
-    bool Act(double x,double y,int wheel){
+    bool SetWebContext(QString observation,QString context){
+        auto w=QJsonDocument::fromJson(observation.toUtf8()).object();w.remove("title");
+        auto value=QJsonDocument::fromJson(context.toUtf8()).object();
+        if(mode||!pendingCommand.key.isEmpty())return false;
+        if(value.contains("stop_hold")){
+            bool stop=value["stop_hold"].toBool();bool plain=true;for(auto key:input()->keyboard()->pressedKeys())if(!swallowed.contains(key))plain=false;
+            if(stop&&value["replay_text"].toBool()&&plain&&live()){injecting=true;flushQueuedText(true);injecting=false;}
+            clearWeb(stop);return true;
+        }
+        if(!live()||QString::fromUtf8(QJsonDocument(w).toJson(QJsonDocument::Compact))!=identity()||!supportedWebBrowser(w)||!webContextSafe(value,QRectF(currentWindow()->clientGeometry()))){clearWeb();return false;}
+        webExpected=identity();webContext=value;webActionInFlight=false;webLease.restart();
+        if(!queuedWebKeys.isEmpty()){
+            injecting=true;flushQueuedText(false);injecting=false;
+            if(!queuedWebKeys.isEmpty()){
+                auto run=queuedWebKeys.takeScrollRun(webUp,webDown,webClose,webBack,webPrevTab,webNextTab,webReopen,webReload);
+                if(!run.isEmpty()){pendingCommand.begin(run.left(1),true);for(int i=1;i<run.size();++i)pendingCommand.redirectScroll(run.mid(i,1));}
+                else pendingCommand.begin(queuedWebKeys.takeCommand(webUp,webDown,webClose,webBack,webPrevTab,webNextTab,webReopen,webReload),false);
+                event("web-key",pendingCommand.key);
+            }
+        }
+        return true;
+    }
+    bool WebAction(QString key,int steps,bool replay,bool discard,QString validation){
+        if(mode||key!=pendingCommand.key||!webLease.isValid()||webLease.elapsed()>1000||!live()||webExpected!=identity()){clearWeb();return false;}
+        for(auto pressed:input()->keyboard()->pressedKeys())if(!swallowed.contains(pressed)){clearWeb();return false;}
+        auto fresh=QJsonDocument::fromJson(validation.toUtf8()).object();auto current=currentWindow();
+        if(discard||!current||(replay?!fresh["textInput"].toBool():!webContextSafe(fresh,QRectF(current->clientGeometry())))){clearWeb();return false;}
+        auto selectedKey=pendingCommand.effective(webRepeat.code?letter(webRepeat.code):QString());auto originals=pendingCommand.originalText;
+        pendingCommand.clear();webActionInFlight=true;
+        injecting=true;
+        if(replay){webRepeat.reset();webHoldExpected.clear();for(auto text:originals)replayLetter(QString(text));flushQueuedText(true);injecting=false;return true;}
+        if(selectedKey.isEmpty()){injecting=false;diagnostic("web.scroll_stopped");return true;}
+        if(selectedKey!=key)diagnostic("web.scroll_redirect",{{"requested",key},{"effective",selectedKey}});
+        auto action=webKeyAction(selectedKey,webUp,webDown,webClose,webBack,webPrevTab,webNextTab,webReopen,webReload);
+        if(action!=WebKeyAction::Up&&action!=WebKeyAction::Down){shortcutKeys(action);flushQueuedText(false);injecting=false;return true;}
+        auto coordinates=fresh["scrollPoint"].toArray();QPointF scrollPoint(coordinates[0].toDouble(),coordinates[1].toDouble());
+        if(steps<1||steps>20||!currentWindow()||!currentWindow()->clientGeometry().contains(scrollPoint)){injecting=false;return false;}
+        auto target=currentWindow();input()->pointer()->processMotionAbsolute(scrollPoint,now());input()->pointer()->processFrame();
+        if(input()->pointer()->focus()!=target){injecting=false;return false;}
+        int direction=action==WebKeyAction::Down?1:-1;
+        if(originals.isEmpty()){
+            // Chromium maps a 120-unit wheel tick to 48 CSS pixels. Send
+            // high-resolution wheel units so viewport-relative repeats do not
+            // inherit the separate continuous-axis scaling (12x on Chromium).
+            double pixels=fresh["viewport"].toArray()[3].toDouble()*0.5;
+            input()->pointer()->processAxis(PointerAxis::Vertical,direction*pixels/4.8,qRound(direction*pixels*120.0/48.0),PointerAxisSource::Wheel,false,now());
+        }else input()->pointer()->processAxis(PointerAxis::Vertical,direction*steps*15,direction*steps*120,PointerAxisSource::Wheel,false,now());
+        input()->pointer()->processFrame();flushQueuedText(false);injecting=false;return true;
+    }
+    bool Act(double x,double y,int wheel,bool newTab){
+        if(wheel&&newTab)return false;
         if(mode<2||!live()||expected!=identity())return false;
         auto w=currentWindow();if(!w)return false;
         bool decorationClick=false;
@@ -165,9 +290,12 @@ public Q_SLOTS:
         if(wheel){
             input()->pointer()->processAxis(PointerAxis::Vertical,wheel*15,wheel*120,PointerAxisSource::Wheel,false,now());
             input()->pointer()->processFrame();mode=3;
+            for(auto code:input()->keyboard()->pressedKeys())if(swallowed.contains(code)&&(letter(code)==scrollUp||letter(code)==scrollDown))scrollRepeat.press(code,clock.elapsed());
         }else{
+            if(newTab){input()->keyboard()->processKey(KEY_LEFTCTRL,KeyboardKeyState::Pressed,now());input()->keyboard()->processKey(KEY_LEFTSHIFT,KeyboardKeyState::Pressed,now());}
             input()->pointer()->processButton(BTN_LEFT,PointerButtonState::Pressed,now());input()->pointer()->processFrame();
             input()->pointer()->processButton(BTN_LEFT,PointerButtonState::Released,now());input()->pointer()->processFrame();
+            if(newTab){input()->keyboard()->processKey(KEY_LEFTSHIFT,KeyboardKeyState::Released,now());input()->keyboard()->processKey(KEY_LEFTCTRL,KeyboardKeyState::Released,now());}
             mode=0;expected.clear();
         }
         injecting=false;return true;

@@ -5,9 +5,9 @@ trigger = 'double_ctrl'
 [appearance]
 click_color = '#ffffdf64'
 font_size = 10
-matched_opacity = 0.29999999999999999
-padding_x = 2
-padding_y = 2
+matched_opacity = 0.3
+padding_x = 4
+padding_y = 4
 scroll_border_width = 2
 scroll_color = '#ff69c9ff'
 
@@ -22,10 +22,21 @@ trigger = 'double_ctrl'
 
 [scroll]
 down = 'f'
-steps = 3
+steps = 5
 up = 'd'
 
 [timing]
-double_tap_ms = 320
+double_tap_ms = 400
 max_hold_ms = 220
 recognition_timeout_ms = 4500
+
+[web]
+auto_navigation = true
+back = 'q'
+close = 'x'
+down = 'f'
+next_tab = 'e'
+prev_tab = 'w'
+reload = 'r'
+reopen_tab = 't'
+up = 'd'

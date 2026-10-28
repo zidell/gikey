@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QSet>
 #include <cstdio>
+#include <algorithm>
 static void check(bool value,const char *message){if(!value)throw std::runtime_error(message);}
 static Target target(QString id,QString role,QString name,QRectF box,QStringList ancestors={}){Target t;t.id=id;t.role=role;t.name=name;t.box=box;t.ancestors=ancestors;return t;}
 int main(int argc,char **argv){
@@ -26,8 +27,14 @@ int main(int argc,char **argv){
         for(int count:{0,1,12,13,144,145,1728}){
             QVector<Target> input;for(int i=0;i<count;++i)input.append(target(QString::number(i),"button",QString::number(i),QRectF(i*20,0,10,10)));
             auto output=cleanAndAssign(input,"qwerasdfzxcv");check(output.size()==count,"candidate count changed");QSet<QString> codes;QSet<int> lengths;
-            for(auto &t:output){codes.insert(t.code);lengths.insert(t.code.size());}check(codes.size()==count&&lengths.size()<=1,"code collision or prefix ambiguity");
+            for(auto &t:output){codes.insert(t.code);lengths.insert(t.code.size());}if(count>=12)check(std::any_of(output.cbegin(),output.cend(),[](const Target &t){return t.code.contains('x');}),"x missing from hint alphabet");check(codes.size()==count&&lengths.size()<=1,"code collision or prefix ambiguity");
         }
+        QVector<Target> pageInput;for(int i=0;i<40;++i)pageInput.append(target("page"+QString::number(i),"link","link",QRectF(i*20,50,10,10)));
+        auto first=assignWebTargets(pageInput,{},"aqwex");auto later=assignWebTargets(pageInput,{target("toolbar","button","Back",QRectF(0,0,20,20))},"aqwex");
+        check(later.size()==first.size()+1,"Browser controls not appended");for(int i=0;i<first.size();++i)check(first[i].code==later[i].code,"Page hint reassigned after browser stage");
+        for(auto &a:later)for(auto &b:later)if(a.id!=b.id)check(!a.code.startsWith(b.code),"Staged hints have prefix collision");
+        auto xHints=cleanAndAssign({target("one","button","One",QRectF(0,0,10,10)),target("two","button","Two",QRectF(20,0,10,10))},"ax");check(xHints[1].code=="x","Single x hint not restored");
+        check(std::any_of(first.cbegin(),first.cend(),[](const Target &t){return t.code.contains('x');}),"Staged page hints still exclude x");
         auto tab=target("tab","page tab","Report",QRectF(0,0,100,30));auto close=target("close","button","Close",QRectF(78,4,20,20),{"tab"});auto duplicate=close;duplicate.id="dupe";duplicate.ancestors.append("close");
         check(cleanAndAssign({duplicate,close,tab},"qw").size()==2,"tab close lost or duplicate kept");
         auto outer=target("outer","button","Save",QRectF(0,0,100,40));auto inner=target("inner","button","Save",QRectF(10,5,60,25),{"outer"});
@@ -48,11 +55,16 @@ int main(int argc,char **argv){
         check(clipToViewport(QRectF(10,20,100,30),QRectF()).isEmpty(),"empty ancestor expanded");
         puts("PASS: partial/offscreen/nested/empty viewport clipping");
         QTemporaryDir dir;auto path=dir.path()+"/config.toml";auto write=[&](QByteArray s){QFile f(path);check(f.open(QIODevice::WriteOnly|QIODevice::Truncate),"test file failed");f.write(s);f.close();};
+        write("");auto defaults=Config::load(path);check(defaults.webAuto&&defaults.tapMs==400&&defaults.steps==5&&defaults.fontSize==10&&defaults.paddingX==4&&defaults.paddingY==4,"Current preferences not used for missing config values");
         write("trigger='double_ctrl'\nalphabet='qwerasdfzxcv'\n[scroll]\nup='d'\ndown='f'\n[appearance]\nfont_size=10\nmatched_opacity=0.3\n");
         auto config=Config::load(path);check(config.fontSize==10&&config.up=="d"&&config.down=="f","config defaults failed");
-        for(auto invalid:{"alphabet='qq'","trigger='v'","ctrl_side='both'","[appearance]\nmatched_opacity=2","[appearance]\nfont_size=true"}){write(invalid);bool failed=false;try{Config::load(path);}catch(...){failed=true;}check(failed,"invalid TOML accepted");}
+        write("[scroll]\nup='a'\ndown='s'\n");auto inherited=Config::load(path);check(inherited.webUp=="a"&&inherited.webDown=="s","Existing scroll preferences not inherited for missing web keys");
+        write("[scroll]\nup='q'\ndown='s'\n");auto legacy=Config::load(path);check(legacy.up=="q"&&legacy.webUp=="d"&&legacy.webDown=="f","Legacy normal scroll conflicts broke web defaults");
+        write("alphabet='ax'\n[scroll]\nup='x'\n");auto restoredX=Config::load(path);check(restoredX.alphabet=="ax"&&restoredX.up=="x","x is still reserved in configuration");
+        write("[web]\nup='w'\ndown='e'\nclose='t'\nback='q'\n");auto migratedTabs=Config::load(path);check(migratedTabs.webUp=="w"&&migratedTabs.webDown=="e"&&migratedTabs.webClose=="t"&&migratedTabs.webPrevTab!="w"&&migratedTabs.webNextTab!="e"&&migratedTabs.webReopen!="t","New tab defaults overwrite existing custom keys");
+        for(auto invalid:{"alphabet='qq'","alphabet='a'","[web]\nauto_navigation=1","[web]\nprev_tab='e'\nnext_tab='e'","[web]\nreload='f'","[web]\nauto_navigation=true\nup='q'\nback='q'","trigger='v'","ctrl_side='both'","[appearance]\nmatched_opacity=2","[appearance]\nfont_size=true"}){write(invalid);bool failed=false;try{Config::load(path);}catch(...){failed=true;}check(failed,"invalid TOML accepted");}
         write("trigger='double_ctrl'\nalphabet='qwerasdfzxcv'\ncustom='keep me'\n[scroll]\nup='d'\ndown='f'\n");
-        auto edited=Config::load(path);edited.fontSize=8;edited.clickColor=QColor("#ff112233");saveConfig(path,edited);auto saved=Config::load(path);check(saved.fontSize==8&&saved.clickColor==edited.clickColor,"config roundtrip failed");
+        auto edited=Config::load(path);edited.webAuto=true;edited.fontSize=8;edited.clickColor=QColor("#ff112233");saveConfig(path,edited);auto saved=Config::load(path);check(saved.webAuto&&saved.fontSize==8&&saved.clickColor==edited.clickColor,"config roundtrip failed");
         QFile read(path);read.open(QIODevice::ReadOnly);auto before=read.readAll();read.close();check(before.contains("keep me"),"unknown config key lost");edited.alphabet="qq";bool rejected=false;try{saveConfig(path,edited);}catch(...){rejected=true;}read.open(QIODevice::ReadOnly);check(rejected&&read.readAll()==before,"invalid save changed original config");
         puts("PASS: TOML defaults, D/F modes, atomic settings save and unknown key preservation");return 0;
     }catch(const std::exception &e){fprintf(stderr,"FAIL: %s\n",e.what());return 1;}

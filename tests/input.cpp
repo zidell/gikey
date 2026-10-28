@@ -8,7 +8,7 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     Config cfg;InputSession session(cfg);QVector<QPair<QString,QString>> events;
     QJsonObject w{{"id","window"},{"pid",42},{"box",rectToJson({0,0,500,500})},{"clientBox",rectToJson({0,20,500,480})}};
     session.window=[&]{return w;};session.emitEvent=[&](QString type,QString key){events.append({type,key});};
-    auto key=[&](unsigned code,bool down,qint64 time,QString letter="",bool escape=false,bool backspace=false){NativeKey e;e.code=code;e.down=down;e.up=!down;e.letter=letter;e.escape=escape;e.backspace=backspace;return session.key(e,time);};
+    auto key=[&](unsigned code,bool down,qint64 time,QString letter="",bool escape=false,bool backspace=false,bool shift=false){NativeKey e;e.code=code;e.down=down;e.up=!down;e.letter=letter;e.escape=escape;e.backspace=backspace;e.shift=shift;return session.key(e,time);};
     key(29,true,0);key(29,false,30);key(29,true,100);key(29,false,130);require(session.state()==1&&events.last().first=="trigger","Double modifier failed");
     require(key(53,true,150,"",true)&&session.state()==0,"Escape during loading not consumed");require(key(53,false,160,"",true),"Escape release leaked");
     key(29,true,200);key(29,false,230);key(29,true,300);key(29,false,330);require(session.ready(),"Ready failed");
@@ -29,5 +29,16 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     key(29,true,1000);key(29,false,1030);key(29,true,1100);key(29,false,1130);require(session.ready(),"Modifier regression setup failed");
     require(!key(125,true,1150)&&session.state()==0,"Meta press must cancel hints and reach window manager");
     require(!key(125,false,1160),"Meta release must reach window manager");
+    require(!key(42,true,1200,"",false,false,true)&&!key(42,false,1220,"",false,false,true),"Shift outside hints intercepted");
+    require(!key(45,true,1250,"x")&&!key(45,false,1260,"x"),"Ordinary x intercepted");
+    key(29,true,1300);key(29,false,1330);key(29,true,1400);key(29,false,1430);require(session.ready(),"Shift setup failed");
+    auto count=events.size();require(key(42,true,1450,"",false,false,true)&&events.size()==count+1&&events.last()==qMakePair(QString("key"),QString("toggle-click")),"Shift keydown did not toggle immediately");
+    NativeKey shiftRepeat;shiftRepeat.code=42;shiftRepeat.down=true;shiftRepeat.repeat=true;shiftRepeat.shift=true;session.key(shiftRepeat,1460);require(events.size()==count+1,"Held Shift toggled again");
+    require(key(42,false,1480,"",false,false,true)&&events.size()==count+1,"Shift release toggled again");
+    count=events.size();key(54,true,1500,"",false,false,true);require(events.size()==count+1,"Right Shift keydown did not toggle");key(54,false,1800,"",false,false,true);require(events.size()==count+1,"Long Shift toggled twice");
+    key(42,true,1850,"",false,false,true);count=events.size();require(key(16,true,1860,"q")&&session.state()==2&&events.size()==count,"Shift-held hint was not deferred");key(16,false,1865,"q");
+    require(key(42,false,1870,"",false,false,true)&&events.size()==count+1&&events.last()==qMakePair(QString("key"),QString("q")),"Deferred hint did not resume on Shift release");session.cancel();
+    key(29,true,2000);key(29,false,2030);key(29,true,2100);key(29,false,2130);require(session.ready(),"x hint setup failed");
+    require(key(45,true,2150,"x")&&session.state()==2&&events.last()==qMakePair(QString("key"),QString("x")),"x was not delivered as a hint letter");key(45,false,2160,"x");session.cancel();
     puts("PASS: native session, Escape/loading, releases, modifier passthrough, window changes, mixed DPI and negative origins");return 0;
 }catch(const std::exception &e){fprintf(stderr,"FAIL: %s\n",e.what());return 1;}}

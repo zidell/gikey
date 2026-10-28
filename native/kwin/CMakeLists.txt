@@ -10,6 +10,9 @@ find_path(KDECORATION_INCLUDE_DIR kdecoration3/decoration.h PATH_SUFFIXES KDecor
 find_library(KDECORATION_LIBRARY NAMES kdecorations3 libkdecorations3.so.6 REQUIRED)
 add_library(gikey-kwin MODULE hints.cpp)
 target_include_directories(gikey-kwin PRIVATE ${KDECORATION_INCLUDE_DIR})
+# A missing symbol here terminates the compositor when lazy binding resolves it.
+# Reject such modules at build time rather than discovering it inside KWin.
+target_link_options(gikey-kwin PRIVATE "LINKER:-z,defs")
 # KWin keeps QML plugin libraries mapped across app restarts. Hide internal
 # symbols so a new hashed module cannot bind to an older adapter implementation.
 set_target_properties(gikey-kwin PROPERTIES OUTPUT_NAME gikey CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)

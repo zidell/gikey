@@ -1,0 +1,12 @@
+<!doctype html><meta charset="utf-8"><title>Gikey held scroll test</title>
+<style>body{margin:0;font:20px sans-serif;background:repeating-linear-gradient(white 0px,white 199px,#b7d9f5 200px,#b7d9f5 201px)}#status{position:fixed;top:0;left:0;right:0;background:#15304a;color:white;padding:20px;z-index:100}main{height:24000px;padding:200px 50px}p{margin:500px 0}</style>
+<div id="status" role="status">Preparing scroll test</div><main><h1>Gikey held direction test</h1><p>Only this local fixture receives test input.</p></main>
+<script>
+history.scrollRestoration="manual";
+let previous=0,down=0,up=0,leaks=0,directions=[],wheelDeltas=[],ready=false;
+function show(){document.querySelector('#status').textContent=`Position: ${Math.round(scrollY)} | DOWN events: ${down} | UP events: ${up} | LEAKED F/D: ${leaks} | Viewport: ${innerHeight} | Wheel px: ${wheelDeltas.join(", ")} | Directions: ${directions.join(' → ')}`;}
+addEventListener('scroll',()=>{if(ready){let direction=scrollY>previous?'DOWN':scrollY<previous?'UP':'';if(direction){if(direction==='DOWN')down++;else up++;if(directions.at(-1)!==direction)directions.push(direction);}}previous=scrollY;show();});
+addEventListener('wheel',e=>{wheelDeltas.push(Math.round(e.deltaY*10)/10);wheelDeltas=wheelDeltas.slice(-12);show();},{passive:true});
+addEventListener('keydown',e=>{if((['KeyF','KeyD'].includes(e.code)||['f','d'].includes(e.key.toLowerCase()))&&!e.ctrlKey&&!e.altKey&&!e.metaKey){leaks++;show();}});
+addEventListener('load',()=>{scrollTo(0,8000);setTimeout(()=>{previous=scrollY;ready=true;show();},150);});
+</script>

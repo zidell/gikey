@@ -10,11 +10,11 @@ class Overlay:public QWidget {
     QVector<Target> targets;
     QString prefix,status;
     std::optional<Target> selected;
-    bool demo=false;
+    bool demo=false,newTab=false;
 protected:
     void paintEvent(QPaintEvent *) override;
 public:
     Overlay(QScreen *screen,const Config &config,bool preview=false);
-    void display(const QVector<Target> &items,const QString &prefix,const QString &status,const std::optional<Target> &selected={});
+    void display(const QVector<Target> &items,const QString &prefix,const QString &status,const std::optional<Target> &selected={},bool newTab=false);
     void clear();
 };

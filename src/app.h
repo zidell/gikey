@@ -3,11 +3,13 @@
 #include "core.h"
 #include "backend.h"
 #include "overlay.h"
+#include "web_navigator.h"
 #include <QElapsedTimer>
 #include <QProcess>
 #include <QSystemTrayIcon>
 #include <QTimer>
 #include <QMenu>
+#include <QSet>
 #include <memory>
 #include <vector>
 class App:public QObject {
@@ -19,8 +21,17 @@ class App:public QObject {
     void openPermissions();
     void resetEngine();
     std::unique_ptr<Backend> backend;
+    std::unique_ptr<WebNavigator> webNavigator;
     std::vector<std::unique_ptr<Overlay>> overlays;
-    QProcess worker;
+    QProcess worker,browserWorker;
+    QByteArray browserBuffer;
+    QJsonObject browserPending;
+    QString browserRequestId;
+    QSet<QString> browserTargetIds;
+    bool browserReady=false;
+    void sendBrowser(const QJsonObject &request);
+    void receiveBrowser();
+    void receiveData(const QJsonObject &data);
     QTimer timeout,heartbeat;
     QSystemTrayIcon tray;
     QMenu menu;
@@ -28,9 +39,9 @@ class App:public QObject {
     QByteArray buffer;
     QJsonObject window;
     QVector<Target> targets;
-    QString prefix,currentRequestId;
+    QString prefix,currentRequestId,stagedRequestId;
     quint64 requestSequence=0,noticeGeneration=0;
-    bool noticeVisible=false;
+    bool noticeVisible=false,newTab=false;
     void showNotice(const QString &message);
     std::optional<Target> selected,wanted;
     bool busy=false,workerReady=false,closing=false;

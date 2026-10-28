@@ -22,6 +22,15 @@ QString physicalLetter(DWORD scan){
     default:return {};
     }
 }
+INPUT keyInput(WORD key,bool up=false){INPUT i{};i.type=INPUT_KEYBOARD;i.ki.wVk=key;i.ki.dwFlags=up?KEYEVENTF_KEYUP:0;i.ki.dwExtraInfo=marker;return i;}
+bool sendSequence(INPUT *inputs,UINT count){
+    UINT sent=SendInput(count,inputs,sizeof(INPUT));if(sent==count)return true;
+    // Release only keys/buttons whose press was delivered by this sequence.
+    QSet<WORD> keys;bool left=false;
+    for(UINT i=0;i<sent;++i){auto &e=inputs[i];if(e.type==INPUT_KEYBOARD){if(e.ki.dwFlags&KEYEVENTF_KEYUP)keys.remove(e.ki.wVk);else keys.insert(e.ki.wVk);}else {if(e.mi.dwFlags&MOUSEEVENTF_LEFTDOWN)left=true;if(e.mi.dwFlags&MOUSEEVENTF_LEFTUP)left=false;}}
+    if(left){INPUT up{};up.type=INPUT_MOUSE;up.mi.dwFlags=MOUSEEVENTF_LEFTUP;up.mi.dwExtraInfo=marker;SendInput(1,&up,sizeof(INPUT));}
+    for(auto key:keys){auto up=keyInput(key,true);SendInput(1,&up,sizeof(INPUT));}return false;
+}
 bool unlocked(){
     HDESK desktop=OpenInputDesktop(0,FALSE,DESKTOP_READOBJECTS);if(!desktop)return false;
     wchar_t name[256]{};DWORD size=0;bool ok=GetUserObjectInformationW(desktop,UOI_NAME,name,sizeof(name),&size)&&QString::fromWCharArray(name).compare("Default",Qt::CaseInsensitive)==0;CloseDesktop(desktop);return ok;
@@ -48,10 +57,12 @@ class WindowsPlatform:public NativePlatform {
         if(e->flags&LLKHF_INJECTED){if(active->onActivity)active->onActivity();return CallNextHookEx(nullptr,code,message,data);}
         NativeKey k;DWORD vk=e->vkCode;bool extended=(e->flags&LLKHF_EXTENDED)!=0;
         if(vk==VK_CONTROL)vk=extended?VK_RCONTROL:VK_LCONTROL;
+        if(vk==VK_SHIFT)vk=e->scanCode==54?VK_RSHIFT:VK_LSHIFT;
         k.code=vk==VK_LCONTROL?29:vk==VK_RCONTROL?97:e->scanCode+(extended?256:0);
         k.down=message==WM_KEYDOWN||message==WM_SYSKEYDOWN;k.up=message==WM_KEYUP||message==WM_SYSKEYUP;
         k.repeat=k.down&&active->pressed.contains(vk);if(k.down)active->pressed.insert(vk);if(k.up)active->pressed.remove(vk);
-        if(k.code==29||k.code==97){for(int i=1;i<256;++i)if(i!=VK_CONTROL&&i!=int(vk)&&(GetAsyncKeyState(i)&0x8000)){k.otherHeld=true;break;}}
+        k.shift=e->scanCode==42||e->scanCode==54;
+        if(k.code==29||k.code==97||k.shift){for(int i=1;i<256;++i)if(i!=VK_CONTROL&&(!k.shift||i!=VK_SHIFT)&&i!=int(vk)&&(GetAsyncKeyState(i)&0x8000)){k.otherHeld=true;break;}}
         k.escape=vk==VK_ESCAPE;k.backspace=vk==VK_BACK;k.letter=physicalLetter(e->scanCode);
         try{if(active->onKey&&active->onKey(k))return 1;}catch(...){if(active->onActivity)active->onActivity();}
         return CallNextHookEx(nullptr,code,message,data);
@@ -81,7 +92,8 @@ public:
             {"box",rectToJson(nativeToLogical(native,displays))},{"clientBox",rectToJson(nativeToLogical(nativeClient,displays))},
             {"nativeBox",rectToJson(native)},{"nativeClientBox",rectToJson(nativeClient)},{"displays",displays},{"popup",popup},{"locked",!unlocked()}};
     }
-    bool actuate(const QPointF &logical,int wheel,const QJsonObject &expected) override {
+    bool actuate(const QPointF &logical,int wheel,const QJsonObject &expected,bool newTab) override {
+        if(wheel&&newTab)return false;
         auto current=snapshot();if(!sameWindow(expected,current)||current["locked"].toBool())return false;
         auto point=logicalToNative(logical,current["displays"].toArray());if(!rectFromJson(current["nativeClientBox"]).contains(point))return false;
         for(int key:{VK_CONTROL,VK_MENU,VK_SHIFT,VK_LWIN,VK_RWIN})if(GetAsyncKeyState(key)&0x8000)return false;
@@ -94,9 +106,8 @@ public:
         inputs[0].mi.dx=LONG(std::clamp((point.x()-left)*65535./(width-1),0.,65535.));inputs[0].mi.dy=LONG(std::clamp((point.y()-top)*65535./(height-1),0.,65535.));
         if(wheel){inputs[1].mi.dwFlags=MOUSEEVENTF_WHEEL;inputs[1].mi.mouseData=DWORD(-wheel*WHEEL_DELTA);return SendInput(2,inputs,sizeof(INPUT))==2;}
         inputs[1].mi.dwFlags=MOUSEEVENTF_LEFTDOWN;inputs[2].mi.dwFlags=MOUSEEVENTF_LEFTUP;
-        UINT sent=SendInput(3,inputs,sizeof(INPUT));
-        if(sent==2){INPUT release{};release.type=INPUT_MOUSE;release.mi.dwFlags=MOUSEEVENTF_LEFTUP;release.mi.dwExtraInfo=marker;SendInput(1,&release,sizeof(INPUT));}
-        return sent==3;
+        if(newTab){INPUT modified[]{inputs[0],keyInput(VK_LCONTROL),keyInput(VK_LSHIFT),inputs[1],inputs[2],keyInput(VK_LSHIFT,true),keyInput(VK_LCONTROL,true)};return sendSequence(modified,7);}
+        return sendSequence(inputs,3);
     }
 };
 WindowsPlatform *WindowsPlatform::active=nullptr;

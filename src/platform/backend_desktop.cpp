@@ -20,7 +20,7 @@ struct Backend::Private {
             };
             platform->onActivity=[this]{session.cancel("pointer-activity");};
             platform->start();
-            QObject::connect(&monitor,&QTimer::timeout,owner,[this]{if(lease.elapsed()>2000)session.cancel("lease");else {try{session.valid();}catch(...){session.cancel("window-query-failed");}}});monitor.start(40);
+            QObject::connect(&monitor,&QTimer::timeout,owner,[this]{if(lease.elapsed()>2000)session.cancel("lease");else {try{session.valid();session.repeatScroll(clock.elapsed());}catch(...){session.cancel("window-query-failed");}}});monitor.start(40);
         }
     }
 };
@@ -28,9 +28,11 @@ Backend::Backend(const Config &cfg,bool readOnly):d(std::make_unique<Private>(th
 Backend::~Backend()=default;
 QJsonObject Backend::snapshot(){return d->platform->snapshot();}
 bool Backend::ready(){return d->session.ready();}
-bool Backend::act(const QPointF &point,int wheel){
-    if(!d->session.actAllowed()||!d->platform->actuate(point,wheel,d->session.observation()))return false;
+bool Backend::act(const QPointF &point,int wheel,bool newTab){
+    if(!d->session.actAllowed()||!d->platform->actuate(point,wheel,d->session.observation(),newTab))return false;
     if(wheel)d->session.scrolled();else d->session.clicked();return true;
 }
+void Backend::setWebContext(const QJsonObject &,const QJsonObject &){}
+bool Backend::webAction(const QString &,int,bool,bool,const QJsonObject &){return false;}
 void Backend::cancel(){d->session.cancel();}
 void Backend::heartbeat(){d->lease.restart();}

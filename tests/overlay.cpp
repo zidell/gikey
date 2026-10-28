@@ -14,6 +14,9 @@ int main(int argc,char **argv){
         check(plain.pixelColor(101,200)==cfg.scrollColor,"scroll border missing before selection");
         check(plain.pixelColor(40,45)!=plain.pixelColor(20,20),"click label not at upper-left");
         check(plain.pixelColor(490,108)!=plain.pixelColor(200,200),"scroll label not at upper-right");
+        o.display({a,b},"","",{},true);q.processEvents();auto orange=o.grab().toImage();
+        check(orange.pixelColor(41,48)==QColor("#ff9b40"),"Modified click hint not orange");
+        check(orange.pixelColor(101,200)==cfg.scrollColor,"Modified click recolored scroll region");
         o.display({a,b},"q","");q.processEvents();auto matched=o.grab().toImage();
         check(inkBrightness(matched,QRect(42,42,10,14))>inkBrightness(plain,QRect(42,42,10,14)),"matched prefix not translucent");
         o.display({},"","",b);q.processEvents();check(o.grab().toImage().pixelColor(101,200)==cfg.scrollColor,"selected scroll border missing");

@@ -74,4 +74,4 @@ struct Accessibility::Private {
 };
 Accessibility::Accessibility():d(std::make_unique<Private>()){}
 Accessibility::~Accessibility()=default;
-QJsonObject Accessibility::request(const QJsonObject &r){@autoreleasepool{try{d->timer.start();d->visited=0;d->budget=r["budget_ms"].toInt(1000);auto w=r["window"].toObject();if(r.contains("wanted"))return d->validate(w,Target::fromJson(r["wanted"].toObject()));return d->collect(w);}catch(const std::exception &e){return {{"error",QString::fromUtf8(e.what())}};}}}
+QJsonObject Accessibility::request(const QJsonObject &r){@autoreleasepool{try{d->timer.start();d->visited=0;d->budget=r["budget_ms"].toInt(1000);auto w=r["window"].toObject();if(r["operation"]=="web-context")return {{"safe",false}};if(r.contains("wanted"))return d->validate(w,Target::fromJson(r["wanted"].toObject()));return d->collect(w);}catch(const std::exception &e){return {{"error",QString::fromUtf8(e.what())}};}}}

@@ -30,12 +30,13 @@ class MacPlatform:public NativePlatform {
         NativeKey k;auto raw=CGKeyCode(CGEventGetIntegerValueField(event,kCGKeyboardEventKeycode));k.code=raw==55?29:raw==54?97:4096+raw;
         if(type==kCGEventFlagsChanged){
             auto flags=CGEventGetFlags(event);
-            bool down=raw==55?(flags&NX_DEVICELCMDKEYMASK)!=0:raw==54?(flags&NX_DEVICERCMDKEYMASK)!=0:CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState,raw);
+            bool down=raw==55?(flags&NX_DEVICELCMDKEYMASK)!=0:raw==54?(flags&NX_DEVICERCMDKEYMASK)!=0:raw==56?(flags&NX_DEVICELSHIFTKEYMASK)!=0:raw==60?(flags&NX_DEVICERSHIFTKEYMASK)!=0:CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState,raw);
             k.down=down;k.up=!down;
         }else{k.down=type==kCGEventKeyDown;k.up=type==kCGEventKeyUp;}
         k.repeat=k.down&&(self->pressed.contains(raw)||CGEventGetIntegerValueField(event,kCGKeyboardEventAutorepeat));
         if(k.down)self->pressed.insert(raw);if(k.up)self->pressed.remove(raw);
-        if(raw==54||raw==55){for(CGKeyCode key=0;key<128;++key)if(key!=raw&&CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState,key)){k.otherHeld=true;break;}}
+        k.shift=raw==56||raw==60;
+        if(raw==54||raw==55||k.shift){for(CGKeyCode key=0;key<128;++key)if(key!=raw&&CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState,key)){k.otherHeld=true;break;}}
         k.escape=raw==53;k.backspace=raw==51;k.letter=physicalLetter(raw);
         try{if(self->onKey&&self->onKey(k))return nullptr;}catch(...){if(self->onActivity)self->onActivity();}
         return event;
@@ -71,7 +72,8 @@ public:
             return {{"id",QString::number(id)},{"pid",int(pid)},{"title",title},{"box",rectToJson(frame)},{"clientBox",rectToJson(frame)},{"popup",false},{"locked",false}};
         }
     }
-    bool actuate(const QPointF &point,int wheel,const QJsonObject &expected) override {
+    bool actuate(const QPointF &point,int wheel,const QJsonObject &expected,bool newTab) override {
+        if(wheel&&newTab)return false;
         if(!sameWindow(expected,snapshot())||!rectFromJson(expected["clientBox"]).contains(point))return false;
         for(CGKeyCode key:{54,55,56,60,58,61,59,62})if(CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState,key))return false;
         CFRef<AXUIElementRef> system(AXUIElementCreateSystemWide());AXUIElementSetMessagingTimeout(system.get(),.08f);AXUIElementRef hit=nullptr;
@@ -81,6 +83,7 @@ public:
         CFRef<CGEventRef> move(CGEventCreateMouseEvent(source.get(),kCGEventMouseMoved,p,kCGMouseButtonLeft));
         if(wheel){CFRef<CGEventRef> scroll(CGEventCreateScrollWheelEvent(source.get(),kCGScrollEventUnitLine,1,-wheel));if(!scroll)return false;CGEventSetLocation(scroll.get(),p);return post(move.get())&&post(scroll.get());}
         CFRef<CGEventRef> down(CGEventCreateMouseEvent(source.get(),kCGEventLeftMouseDown,p,kCGMouseButtonLeft));CFRef<CGEventRef> up(CGEventCreateMouseEvent(source.get(),kCGEventLeftMouseUp,p,kCGMouseButtonLeft));if(!down||!up)return false;
+        CGEventSetFlags(down.get(),newTab?(kCGEventFlagMaskCommand|kCGEventFlagMaskShift):0);CGEventSetFlags(up.get(),newTab?(kCGEventFlagMaskCommand|kCGEventFlagMaskShift):0);
         return post(move.get())&&post(down.get())&&post(up.get());
     }
 };

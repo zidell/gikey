@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "core.h"
+#include "platform/web_navigation.h"
 #include <QJsonArray>
 #include <QSet>
 #include <algorithm>
@@ -29,15 +30,26 @@ Config Config::load(const QString &path){
 #endif
     );
     require(trigger==expectedTrigger,"이 OS의 trigger는 "+expectedTrigger+"이어야 합니다");
+    if(auto n=t["web"]["auto_navigation"]){require(n.is_boolean(),"web.auto_navigation은 참/거짓이어야 합니다");auto v=n.value<bool>();c.webAuto=*v;}
     c.alphabet=text(t["alphabet"],c.alphabet).toLower();QSet<QChar> chars;
     for(auto ch:c.alphabet){require(ch>='a'&&ch<='z'&&!chars.contains(ch),"alphabet은 중복 없는 영문자여야 합니다");chars.insert(ch);}
-    require(chars.size()>=2,"alphabet은 두 글자 이상이어야 합니다");
+    require(c.alphabet.size()>=2,"alphabet은 두 글자 이상이어야 합니다");
     c.side=text(t["ctrl_side"],c.side);require(QStringList{"left","right","either"}.contains(c.side),"ctrl_side 값 오류");
     c.tapMs=integer(t["timing"]["double_tap_ms"],c.tapMs,100,1000);
     c.holdMs=integer(t["timing"]["max_hold_ms"],c.holdMs,50,1000);
     c.timeoutMs=integer(t["timing"]["recognition_timeout_ms"],c.timeoutMs,100,10000);
     c.up=text(t["scroll"]["up"],c.up);c.down=text(t["scroll"]["down"],c.down);
     for(auto k:{c.up,c.down})require(k.size()==1&&k[0]>='a'&&k[0]<='z',"스크롤 키는 소문자 한 글자여야 합니다");
+    bool inheritScroll=validWebBindings(c.up,c.down,"x","q");
+    c.webUp=text(t["web"]["up"],inheritScroll?c.up:c.webUp).toLower();c.webDown=text(t["web"]["down"],inheritScroll?c.down:c.webDown).toLower();
+    c.webClose=text(t["web"]["close"],c.webClose).toLower();c.webBack=text(t["web"]["back"],c.webBack).toLower();
+    QSet<QString> usedWebKeys{c.webUp,c.webDown,c.webClose,c.webBack};
+    auto tabKey=[&](const char *name,const QString &preferred){auto node=t["web"][name];auto key=text(node,preferred).toLower();
+        // Preserve existing custom bindings when new default tab keys collide.
+        if(!node&&usedWebKeys.contains(key))for(auto letter:QString("wetryuiopasghjklzcvbnmdfqx"))if(!usedWebKeys.contains(QString(letter))){key=QString(letter);break;}
+        usedWebKeys.insert(key);return key;};
+    c.webPrevTab=tabKey("prev_tab",c.webPrevTab);c.webNextTab=tabKey("next_tab",c.webNextTab);c.webReopen=tabKey("reopen_tab",c.webReopen);c.webReload=tabKey("reload",c.webReload);
+    require(validWebBindings(c.webUp,c.webDown,c.webClose,c.webBack,c.webPrevTab,c.webNextTab,c.webReopen,c.webReload),"웹 단축키 여덟 개는 중복 없는 영문자 한 글자씩 지정하세요");
     require(c.up!=c.down,"스크롤 키가 서로 같을 수 없습니다");c.steps=integer(t["scroll"]["steps"],c.steps,1,20);
     c.fontSize=integer(t["appearance"]["font_size"],c.fontSize,6,40);
     c.paddingX=integer(t["appearance"]["padding_x"],c.paddingX,0,30);c.paddingY=integer(t["appearance"]["padding_y"],c.paddingY,0,30);
@@ -57,7 +69,9 @@ Target Target::fromJson(const QJsonObject &o){
     for(auto a:o["ancestors"].toArray())t.ancestors.append(a.toString());return t;
 }
 QRectF clipToViewport(const QRectF &element,const QRectF &parentClip){return element.intersected(parentClip);}
-QVector<Target> cleanAndAssign(QVector<Target> targets,const QString &alphabet){
+QVector<Target> cleanAndAssign(QVector<Target> targets,const QString &configuredAlphabet){
+    auto alphabet=configuredAlphabet;
+    require(alphabet.size()>=2,"힌트 문자는 두 글자 이상이어야 합니다");
     auto area=[](const Target &t){return t.box.width()*t.box.height();};
     std::sort(targets.begin(),targets.end(),[&](auto &a,auto &b){if(a.ancestors.size()!=b.ancestors.size())return a.ancestors.size()<b.ancestors.size();if(area(a)!=area(b))return area(a)>area(b);return a.id<b.id;});
     QVector<Target> result;
@@ -72,6 +86,15 @@ QVector<Target> cleanAndAssign(QVector<Target> targets,const QString &alphabet){
     return result;
 }
 
+QVector<Target> assignWebTargets(QVector<Target> page,QVector<Target> browser,const QString &configuredAlphabet){
+    auto alphabet=configuredAlphabet;require(alphabet.size()>=3,"웹 우선 힌트는 세 글자 이상 필요합니다");
+    auto reserved=alphabet.back();auto pageAlphabet=alphabet;pageAlphabet.chop(1);
+    auto result=cleanAndAssign(page,alphabet);int width=1;qsizetype capacity=pageAlphabet.size();while(capacity<result.size()){capacity*=alphabet.size();++width;}
+    for(qsizetype i=0;i<result.size();++i){auto n=i;QString code(width,alphabet[0]);for(int j=width-1;j>0;--j){code[j]=alphabet[n%alphabet.size()];n/=alphabet.size();}code[0]=pageAlphabet[n];result[i].code=code;}
+    auto controls=cleanAndAssign(browser,alphabet);
+    for(auto &target:controls){target.code.prepend(reserved);result.append(target);}return result;
+}
+
 #include <QSaveFile>
 #include <QTemporaryDir>
 #include <QFile>
@@ -79,6 +102,10 @@ QVector<Target> cleanAndAssign(QVector<Target> targets,const QString &alphabet){
 void saveConfig(const QString &path,const Config &c){
     auto table=toml::parse_file(path.toStdString());
     auto group=[](toml::table &parent,const char *name)->toml::table &{if(!parent[name].is_table())parent.insert_or_assign(name,toml::table{});return *parent[name].as_table();};
+    auto &web=group(table,"web");web.insert_or_assign("auto_navigation",c.webAuto);
+    web.insert_or_assign("up",c.webUp.toStdString());web.insert_or_assign("down",c.webDown.toStdString());
+    web.insert_or_assign("close",c.webClose.toStdString());web.insert_or_assign("back",c.webBack.toStdString());
+    web.insert_or_assign("prev_tab",c.webPrevTab.toStdString());web.insert_or_assign("next_tab",c.webNextTab.toStdString());web.insert_or_assign("reopen_tab",c.webReopen.toStdString());web.insert_or_assign("reload",c.webReload.toStdString());
     table.insert_or_assign("alphabet",c.alphabet.toStdString());table.insert_or_assign("ctrl_side",c.side.toStdString());
     auto &timing=group(table,"timing");timing.insert_or_assign("double_tap_ms",c.tapMs);timing.insert_or_assign("max_hold_ms",c.holdMs);timing.insert_or_assign("recognition_timeout_ms",c.timeoutMs);
     auto &scroll=group(table,"scroll");scroll.insert_or_assign("up",c.up.toStdString());scroll.insert_or_assign("down",c.down.toStdString());scroll.insert_or_assign("steps",c.steps);

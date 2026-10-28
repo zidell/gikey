@@ -6,7 +6,7 @@
 class QWidget;
 struct NativeKey {
     unsigned code=0; // Primary modifier is normalized to 29(left) / 97(right).
-    bool down=false,up=false,repeat=false,otherHeld=false,escape=false,backspace=false;
+    bool down=false,up=false,repeat=false,otherHeld=false,escape=false,backspace=false,shift=false;
     QString letter;
 };
 class NativePlatform {
@@ -16,7 +16,7 @@ public:
     virtual ~NativePlatform()=default;
     virtual void start()=0;
     virtual QJsonObject snapshot()=0;
-    virtual bool actuate(const QPointF &point,int wheel,const QJsonObject &expected)=0;
+    virtual bool actuate(const QPointF &point,int wheel,const QJsonObject &expected,bool newTab=false)=0;
 };
 std::unique_ptr<NativePlatform> makeNativePlatform();
 void prepareNativeApplication();

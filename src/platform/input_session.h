@@ -3,8 +3,16 @@
 #include "native.h"
 #include "../../native/kwin/tap_detector.h"
 #include <QSet>
+#include "../../native/kwin/hint_shift.h"
+#include "../../native/kwin/held_scroll.h"
+#include <QHash>
 class InputSession {
     TapDetector taps;
+    HintShift hintShift;
+    HeldScroll scrollRepeat;
+    QHash<unsigned,QString> heldLetters;
+    QString scrollUp,scrollDown;
+    qint64 keyTime=0;
     QSet<unsigned> swallowed;
     int mode=0;
     QJsonObject expected;
@@ -17,7 +25,8 @@ public:
     bool valid();
     bool ready();
     bool actAllowed();
-    void scrolled(){mode=3;}
+    void scrolled();
+    void repeatScroll(qint64 now);
     void clicked(){mode=0;expected={};}
     int state() const{return mode;}
     QJsonObject observation() const{return expected;}

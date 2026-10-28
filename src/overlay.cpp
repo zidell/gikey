@@ -28,8 +28,8 @@ Overlay::Overlay(QScreen *screen,const Config &config,bool preview):screen(scree
     if(!preview)configureNativeOverlay(this);
 #endif
 }
-void Overlay::display(const QVector<Target> &items,const QString &p,const QString &s,const std::optional<Target> &chosen){targets=items;prefix=p;status=s;selected=chosen;update();}
-void Overlay::clear(){targets.clear();prefix.clear();status.clear();selected.reset();update();}
+void Overlay::display(const QVector<Target> &items,const QString &p,const QString &s,const std::optional<Target> &chosen,bool modified){newTab=modified;targets=items;prefix=p;status=s;selected=chosen;update();}
+void Overlay::clear(){newTab=false;targets.clear();prefix.clear();status.clear();selected.reset();update();}
 void Overlay::paintEvent(QPaintEvent *){
     QPainter p(this);p.setRenderHint(QPainter::Antialiasing);if(demo)p.fillRect(rect(),QColor("#20252d"));
     auto origin=screen->geometry().topLeft();QPointF offset(-origin.x(),-origin.y());
@@ -57,7 +57,7 @@ void Overlay::paintEvent(QPaintEvent *){
         // positions inside its top edge, otherwise preserve the requested anchor.
         auto overlaps=[&](const QRectF &box){return std::any_of(labels.cbegin(),labels.cend(),[&](auto &b){return box.adjusted(-1,-1,1,1).intersects(b);});};
         if(overlaps(label)){for(int n=1;n<=3;++n){auto next=label.translated(scroll?-n*(tw+2):n*(tw+2),0);if((compact?QRectF(rect()).contains(next):r.contains(next))&&!overlaps(next)){label=next;break;}}}
-        labels.append(label);QColor color=scroll?cfg.scrollColor:cfg.clickColor;
+        labels.append(label);QColor color=scroll?cfg.scrollColor:(newTab?QColor("#ff9b40"):cfg.clickColor);
         p.setBrush(color);p.setPen(QPen(QColor("#202020"),1));p.drawRoundedRect(label,3,3);
         double baseline=label.y()+cfg.paddingY-inkBounds.top(),cursor=label.x()+cfg.paddingX;
         for(int i=0;i<text.size();++i){QColor ink("#101010");if(i<prefix.size())ink.setAlphaF(cfg.matchedOpacity);auto bounds=glyphs[i].boundingRect();p.fillPath(glyphs[i].translated(cursor-bounds.left(),baseline),ink);cursor+=bounds.width()+glyphGap;}

@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "core.h"
+#include "platform/web_navigation.h"
+#include <QCoreApplication>
+#include <cstdio>
+#include "../native/kwin/held_scroll.h"
+int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
+    require(webKeyAction("f")==WebKeyAction::Down&&webKeyAction("d")==WebKeyAction::Up,"Default D/F web scroll bindings incorrect");
+    require(webKeyAction("x")==WebKeyAction::Close&&webKeyAction("q")==WebKeyAction::Back,"Close/back bindings incorrect");
+    require(webKeyAction("j")==WebKeyAction::None&&webKeyAction("k")==WebKeyAction::None,"Old J/K bindings still intercepted");
+    require(webKeyAction("a","a","s")==WebKeyAction::Up&&webKeyAction("s","a","s")==WebKeyAction::Down,"Configured scroll bindings ignored");
+    require(!webScrollKey("x")&&!webScrollKey("q")&&webScrollKey("f")&&webScrollKey("d"),"Close/back commands repeat as scrolling");
+    WebInputQueue queued;queued.append("fdgaq");require(queued.takeText(false).isEmpty(),"Confirmed command leaked to application shortcut");
+    require(queued.takeCommand()=="f"&&queued.takeCommand()=="d","Rapid navigation commands reordered or dropped");
+    require(queued.takeText(false)=="ga"&&queued.takeCommand()=="q"&&queued.isEmpty(),"Unassigned keys or back command lost");
+    queued.append("fdaqx");require(queued.takeText(true)=="fdaqx"&&queued.isEmpty(),"Editor fallback failed to preserve rapid typing");
+    require(validWebBindings("k","j","c","b")&&!validWebBindings("d","d","x","q")&&!validWebBindings("d","f","xx","q"),"Web binding validation incorrect");
+    require(webKeyAction("c","k","j","c","b")==WebKeyAction::Close&&webKeyAction("b","k","j","c","b")==WebKeyAction::Back,"Custom close/back bindings ignored");
+    require(webKeyAction("x","k","j","c","b")==WebKeyAction::None&&webKeyAction("q","k","j","c","b")==WebKeyAction::None,"Old close/back keys remained active");
+    queued.append("cbxyz");require(queued.takeText(false,"k","j","c","b").isEmpty()&&queued.takeCommand("k","j","c","b")=="c"&&queued.takeCommand("k","j","c","b")=="b"&&queued.takeText(false,"k","j","c","b")=="xyz","Queued keys ignored custom bindings");
+    require(webKeyAction("w")==WebKeyAction::PrevTab&&webKeyAction("e")==WebKeyAction::NextTab&&webKeyAction("t")==WebKeyAction::Reopen,"Default tab navigation bindings incorrect");
+    for(auto key:{"w","e","t"})require(!webScrollKey(key),"Tab commands repeat as scrolling");
+    auto prev=linuxWebShortcut(WebKeyAction::PrevTab),next=linuxWebShortcut(WebKeyAction::NextTab),reopen=linuxWebShortcut(WebKeyAction::Reopen);
+    require(prev.key=="tab"&&prev.control&&prev.shift&&!prev.alt,"Previous tab chord incorrect");
+    require(next.key=="tab"&&next.control&&!next.shift&&!next.alt,"Next tab chord incorrect");
+    require(reopen.key=="t"&&reopen.control&&reopen.shift&&!reopen.alt,"Reopen chord incorrect");
+    require(webKeyAction("a","k","j","c","b","a","s","r","u")==WebKeyAction::PrevTab&&webKeyAction("s","k","j","c","b","a","s","r","u")==WebKeyAction::NextTab&&webKeyAction("r","k","j","c","b","a","s","r","u")==WebKeyAction::Reopen,"Custom tab keys ignored");
+    require(!validWebBindings("d","f","x","q","w","w","t"),"Duplicate tab bindings accepted");
+    queued.append("wet");require(queued.takeText(false).isEmpty()&&queued.takeCommand()=="w"&&queued.takeCommand()=="e"&&queued.takeCommand()=="t","Tab commands leaked or reordered");
+    queued.append("asr");require(queued.takeText(false,"k","j","c","b","a","s","r","u").isEmpty()&&queued.takeCommand("k","j","c","b","a","s","r","u")=="a"&&queued.takeCommand("k","j","c","b","a","s","r","u")=="s"&&queued.takeCommand("k","j","c","b","a","s","r","u")=="r","Queued tab commands ignore settings");
+    require(webKeyAction("r")==WebKeyAction::Reload&&!webScrollKey("r"),"Reload missing or repeating as scrolling");
+    auto reloadChord=linuxWebShortcut(WebKeyAction::Reload);require(reloadChord.key=="r"&&reloadChord.control&&!reloadChord.shift&&!reloadChord.alt,"Reload chord incorrect");
+    require(webKeyAction("u","k","j","c","b","a","s","r","u")==WebKeyAction::Reload,"Custom reload key ignored");
+    queued.append("r");require(queued.takeText(false).isEmpty()&&queued.takeCommand()=="r","Reload key leaked to the page");
+    HeldScroll held;held.press(36,100);require(!held.due(279)&&held.due(280),"Hold delay incorrect");held.repeated(280);require(!held.due(324)&&held.due(325),"Held scroll not repeating");held.release(36);require(!held.due(1000),"Scroll continued after release");held.press(37,1100);held.reset();require(!held.due(1500),"Cancelled hold continued");
+    HeldScroll pageRepeat;pageRepeat.press(33,0);pageRepeat.repeated(180,180);require(!pageRepeat.due(359)&&pageRepeat.due(360),"Half-page repeat cadence ignored");pageRepeat.press(32,200);require(pageRepeat.code==32&&pageRepeat.due(245),"Half-page cadence delayed direction reversal");pageRepeat.release(32,250);require(pageRepeat.code==33&&pageRepeat.due(250),"Half-page cadence delayed resuming a held key");
+    HeldScroll directions;directions.press(33,0);directions.press(32,200);require(directions.code==32&&directions.next==245,"Opposite direction restarted the full hold delay");
+    directions.release(32,250);require(directions.code==33&&directions.due(250),"Releasing newest key did not resume still-held opposite key");
+    directions.press(32,260);directions.release(33,270);require(directions.code==32,"Releasing older key stopped the current direction");directions.release(32,280);require(!directions.code&&!directions.due(1000),"Scroll continued after both keys released");
+    PendingWebCommand intent;intent.begin("f",true,false);require(intent.effective({}).isEmpty(),"Released repeat still emitted a wheel step");
+    intent.redirectScroll("d");require(intent.key=="f"&&intent.effective("d")=="d"&&intent.originalText=="d","Release-then-opposite press did not reuse pending validation");
+    intent.begin("f",true);intent.redirectScroll("d");require(intent.effective("d")=="d"&&intent.originalText=="fd","Latest held direction or editor typing order lost");
+    require(intent.effective("f")=="f","Still-held previous key failed to resume");
+    intent.begin("q",false);require(intent.effective("f")=="q","Held scroll changed a non-scroll command");
+    queued.append("fdfdq");require(queued.takeScrollRun()=="fdfd"&&queued.takeCommand()=="q","Queued scroll run was not collapsed without crossing another command");
+    for(int i=0;i<200;++i){intent.begin("f",true);intent.redirectScroll("d");require(intent.effective("d")=="d","Down-to-up reversal failed");intent.begin("d",true);intent.redirectScroll("f");require(intent.effective("f")=="f","Up-to-down reversal failed");}
+    QRectF client(0,20,1000,700);
+    QJsonObject context{{"scrollPoint",QJsonArray{970,420}},{"safe",true},{"focus","focus-a"},{"document","document-a"},{"viewport",rectToJson({0,120,1000,600})}};
+    require(webContextSafe(context,client),"Confirmed page rejected");
+    require(webDisposition(context,context,client,true)==WebDisposition::Execute,"Confirmed body command rejected");
+    auto freshViewport=context;freshViewport["viewport"]=rectToJson({0,130,1000,590});freshViewport["scrollPoint"]=QJsonArray{30,425};
+    require(webDisposition(context,freshViewport,client,true)==WebDisposition::Execute,"Fresh validated scroll position was discarded");
+    require(webDisposition({},context,client,true)==WebDisposition::Drop,"Unknown source ownership executed a command");
+    QJsonObject editor{{"safe",false},{"textInput",true},{"focus","entry"}};
+    require(webDisposition(context,editor,client,true)==WebDisposition::ReplayText,"Confirmed editor lost typing");
+    require(webDisposition(context,{{"error","timeout"}},client,true)==WebDisposition::Drop,"Timeout replayed a navigation command to the page");
+    require(webDisposition(context,{{"safe",false}},client,true)==WebDisposition::Drop,"Unknown focus replayed a command");
+    require(webDisposition(context,editor,client,false)==WebDisposition::Drop,"Stale editor result replayed a key");
+    QSet<unsigned> owned{33};QSet<unsigned> rolled{33,32};
+    require(webUnmodified(rolled,owned,32),"Previous owned command blocked a rolling key");
+    require(!webUnmodified(QSet<unsigned>{29,32},owned,32),"Physical Ctrl chord intercepted");
+    require(webCapture(true,false,true,true,true)==WebCapture::Command,"Active command passed to page");
+    require(webCapture(false,true,true,true,true)==WebCapture::Defer,"Re-arm gap leaked a command");
+    require(webCapture(false,true,false,true,true)==WebCapture::Defer,"Fast typing lost during focus check");
+    QSet<unsigned> pressedCommands,ownedCommands;unsigned previousCommand=0;
+    for(int i=0;i<200;++i){unsigned current=i%2?32:33;pressedCommands.insert(current);bool transitioning=i%3!=0;
+        auto route=webCapture(!transitioning,transitioning,true,webUnmodified(pressedCommands,ownedCommands,current),true);
+        require(route!=WebCapture::Pass,"Alternating F/D leaked while the previous command was still held");ownedCommands.insert(current);
+        if(previousCommand){pressedCommands.remove(previousCommand);ownedCommands.remove(previousCommand);}previousCommand=current;
+    }
+    require(webCapture(true,false,true,false,true)==WebCapture::Pass&&webCapture(false,false,true,true,true)==WebCapture::Pass,"Modifier or inactive input intercepted");
+    require(webCapture(true,true,true,true,false)==WebCapture::Pass,"Commands captured in a different window");
+    require(webBodyFocus("push button")&&webBodyFocus("check box")&&webBodyFocus("link"),"Non-editable page controls disabled navigation");
+    require(webTextFocus("entry",false)&&webTextFocus("text",true)&&!webTextFocus("push button",false),"Input focus confused with page controls");
+    require(!webBodyFocus("unknown control"),"Unknown custom control assumed safe");
+    auto changed=context;changed["focus"]="editor";require(!sameWebContext(context,changed)&&webDisposition(context,changed,client,true)==WebDisposition::Execute,"Valid non-editable focus change was treated as text");
+    changed=context;changed["document"]="another-tab";require(!sameWebContext(context,changed),"Tab change passed revalidation");
+    changed=context;changed["safe"]=false;require(!webContextSafe(changed,client)&&!sameWebContext(context,changed),"Uncertain focus activated automatic mode");
+    changed=context;changed.remove("focus");require(!webContextSafe(changed,client),"Missing focus accepted");
+    changed=context;changed["viewport"]=rectToJson({0,0,1000,720});require(!webContextSafe(changed,client),"Browser chrome included in viewport");
+    require(webPageUrl("https://example.org/")&&webPageUrl("file:///tmp/test.html"),"Web document scheme rejected");
+    for(auto url:{"chrome://settings","about:preferences","devtools://devtools/","javascript:alert(1)",""})require(!webPageUrl(url),"Browser-internal or unknown page activated mode");
+    require(!supportedWebBrowser({{"app","unknown-browser"}}),"Unknown browser automatically enabled");
+    require(Config().webAuto,"Requested automatic web navigation default disabled");
+    puts("PASS: web context, fresh focus/tab/viewport, scheme allowlist and enabled defaults");return 0;
+}catch(const std::exception &e){fprintf(stderr,"FAIL: %s\n",e.what());return 1;}}

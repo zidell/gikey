@@ -23,6 +23,9 @@ App::App(const Config &config,const QString &file):cfg(config),configPath(file){
     menu.addSeparator();
     connect(menu.addAction("종료"),&QAction::triggered,qApp,&QApplication::quit);tray.setContextMenu(&menu);tray.show();
     connect(&worker,&QProcess::readyReadStandardOutput,this,&App::receive);
+    connect(&browserWorker,&QProcess::readyReadStandardOutput,this,&App::receiveBrowser);
+    connect(&browserWorker,&QProcess::readyReadStandardError,this,[this]{browserWorker.readAllStandardError();});
+    connect(&browserWorker,&QProcess::finished,this,[this]{browserReady=false;browserBuffer.clear();});
     connect(&worker,&QProcess::readyReadStandardError,this,[this]{auto data=worker.readAllStandardError();logEvent("worker.stderr",{{"message",QString::fromUtf8(data).left(4096)}},"warning");fwrite(data.constData(),1,data.size(),stderr);});
     connect(&worker,&QProcess::finished,this,[this](int exitCode,QProcess::ExitStatus status){
         logEvent("worker.stopped",{{"exit_code",exitCode},{"crashed",status==QProcess::CrashExit},{"request_id",currentRequestId},{"busy",busy}});
@@ -41,13 +44,14 @@ App::App(const Config &config,const QString &file):cfg(config),configPath(file){
 }
 App::~App(){
     logEvent("app.stopping");closing=true;heartbeat.stop();timeout.stop();disconnect(backend.get(),nullptr,this,nullptr);
-    worker.blockSignals(true);worker.kill();worker.waitForFinished(1000);backend.reset();
+    browserWorker.blockSignals(true);browserWorker.kill();browserWorker.waitForFinished(1000);worker.blockSignals(true);worker.kill();worker.waitForFinished(1000);webNavigator.reset();backend.reset();
 }
 void App::report(const QString &s){logEvent("app.status",{{"message",s}});auto b=s.toUtf8();fprintf(stdout,"%s\n",b.constData());fflush(stdout);if(statusAction)statusAction->setText(s);tray.setToolTip("Gikey · "+s);}
 void App::startWorker(){if(!backend)return;if(worker.state()!=QProcess::NotRunning)return;buffer.clear();workerReady=false;worker.setProgram(QCoreApplication::applicationFilePath());worker.setArguments({"--worker"});logEvent("worker.starting");worker.start();}
 void App::cancel(const QString &reason){
     logEvent("mode.cancel",{{"reason",reason},{"request_id",currentRequestId},{"busy",busy},{"targets",targets.size()},{"scroll_mode",selected.has_value()}},reason.isEmpty()?"debug":"warning");
-    ++noticeGeneration;noticeVisible=false;currentRequestId.clear();
+    browserWorker.kill();browserPending={};browserRequestId.clear();browserTargetIds.clear();
+    ++noticeGeneration;noticeVisible=false;newTab=false;currentRequestId.clear();stagedRequestId.clear();
     for(auto &o:overlays)o->clear();targets.clear();prefix.clear();selected.reset();wanted.reset();timeout.stop();
     bool interrupted=busy;busy=false;
     if(interrupted){workerReady=false;worker.kill();}
@@ -57,48 +61,70 @@ void App::inputEvent(QString type,QString k){
     try{
         if(type=="cancel"){logEvent("input.cancel_received",{{"reason",k}});if(noticeVisible&&!busy&&targets.isEmpty()&&!selected)return;if(!k.isEmpty())fprintf(stderr,"cancel: %s\n",qPrintable(k));cancel();return;}
         if(type=="trigger"){
-            ++noticeGeneration;noticeVisible=false;logEvent("trigger.received");
+            ++noticeGeneration;noticeVisible=false;newTab=false;logEvent("trigger.received");
             for(auto &o:overlays)o->clear();targets.clear();prefix.clear();selected.reset();wanted.reset();
-            window=backend->snapshot();logEvent("window.selected",logWindow(window));started.start();for(auto &o:overlays)o->display({},"","요소 확인 중…");request();
+            browserWorker.kill();browserPending={};browserRequestId.clear();browserTargetIds.clear();stagedRequestId.clear();window=backend->snapshot();logEvent("window.selected",logWindow(window));started.start();for(auto &o:overlays)o->display({},"","요소 확인 중…");request();
         }else if(type=="key")key(k);
+        else if(type=="web-key"&&webNavigator)webNavigator->key(k);
     }catch(const std::exception &e){try{cancel(QString::fromUtf8(e.what()));}catch(...){qApp->quit();}}
 }
 void App::request(const std::optional<Target> &target){
     if(!workerReady||busy){cancel("접근성 준비 중입니다. 다시 시도하세요");return;}
     QJsonObject data{{"window",window},{"budget_ms",std::max(50,cfg.timeoutMs-100)}};
     currentRequestId=QString::number(QCoreApplication::applicationPid())+"-"+QString::number(++requestSequence);data["request_id"]=currentRequestId;
+    auto available=cfg.alphabet;if(cfg.webAuto&&available.size()>=3)data["page_priority"]=true;
     wanted=target;if(wanted)data["wanted"]=wanted->json();busy=true;
     logEvent("query.sent",{{"request_id",currentRequestId},{"operation",wanted?"validate":"collect"},{"window",logWindow(window)},{"target_id",wanted?wanted->id:QString()}});
-    worker.write(QJsonDocument(data).toJson(QJsonDocument::Compact)+'\n');timeout.start(cfg.timeoutMs);
+    if(wanted&&browserTargetIds.contains(wanted->id))sendBrowser(data);else worker.write(QJsonDocument(data).toJson(QJsonDocument::Compact)+'\n');timeout.start(cfg.timeoutMs);
 }
 void App::receive(){
     buffer+=worker.readAllStandardOutput();
-    while(buffer.contains('\n')){
-        auto n=buffer.indexOf('\n');auto line=buffer.left(n);buffer.remove(0,n+1);const auto data=QJsonDocument::fromJson(line).object();
-        if(data["ready"].toBool()){workerReady=true;report("준비 · "+cfg.triggerLabel+" 두 번 탭");continue;}
-        if(!busy||data["request_id"].toString()!=currentRequestId){logEvent("worker.stale_reply",{{"request_id",data["request_id"]}},"warning");continue;}
+    while(buffer.contains('\n')){auto n=buffer.indexOf('\n');auto data=QJsonDocument::fromJson(buffer.left(n)).object();buffer.remove(0,n+1);receiveData(data);}
+}
+void App::sendBrowser(const QJsonObject &data){
+    browserRequestId=data["request_id"].toString();
+    if(browserReady)browserWorker.write(QJsonDocument(data).toJson(QJsonDocument::Compact)+'\n');
+    else {browserPending=data;if(browserWorker.state()==QProcess::NotRunning){browserWorker.setProgram(QCoreApplication::applicationFilePath());browserWorker.setArguments({"--worker"});browserWorker.start();}}
+    auto id=browserRequestId;QTimer::singleShot(cfg.timeoutMs,this,[this,id]{if(browserRequestId==id){browserWorker.kill();browserPending={};browserRequestId.clear();receiveData({{"request_id",id},{"stage",id==stagedRequestId?"browser":"validate"},{"error","브라우저 컨트롤 조회 시간 초과"}});}});
+}
+void App::receiveBrowser(){
+    browserBuffer+=browserWorker.readAllStandardOutput();
+    while(browserBuffer.contains('\n')){auto n=browserBuffer.indexOf('\n');auto data=QJsonDocument::fromJson(browserBuffer.left(n)).object();browserBuffer.remove(0,n+1);
+        if(data["ready"].toBool()){browserReady=true;if(!browserPending.isEmpty()){browserWorker.write(QJsonDocument(browserPending).toJson(QJsonDocument::Compact)+'\n');browserPending={};}continue;}
+        if(data["request_id"].toString()==browserRequestId)browserRequestId.clear();receiveData(data);
+    }
+}
+void App::receiveData(const QJsonObject &data){
+        if(data["ready"].toBool()){workerReady=true;report("준비 · "+cfg.triggerLabel+" 두 번 탭");return;}
+        if(data["stage"]=="browser"&&data["request_id"].toString()==stagedRequestId){
+            if(!busy&&!targets.isEmpty()&&!selected&&!data.contains("error")){QVector<Target> controls;for(auto value:data["targets"].toArray()){auto target=Target::fromJson(value.toObject());browserTargetIds.insert(target.id);controls.append(target);}targets=assignWebTargets(targets,controls,cfg.alphabet);draw();}
+            stagedRequestId.clear();return;
+        }
+        if(!busy||data["request_id"].toString()!=currentRequestId){logEvent("worker.stale_reply",{{"request_id",data["request_id"]}},"warning");return;}
         logEvent("query.reply",{{"request_id",currentRequestId},{"error",data["error"]},{"error_code",data["error_code"]},{"query_ms",data["query_ms"]},{"visited",data["visited"]},{"raw_targets",data["targets"].toArray().size()}},data.contains("error")?"error":"debug");busy=false;timeout.stop();
         try{
             require(!data.isEmpty(),"접근성 응답 형식 오류");require(!data.contains("error"),data["error"].toString());
-            if(wanted){auto t=*wanted;wanted.reset();perform(t);continue;}
+            if(wanted){auto t=*wanted;wanted.reset();perform(t);return;}
             QVector<Target> candidates;for(auto v:data["targets"].toArray())candidates.append(Target::fromJson(v.toObject()));
-            targets=cleanAndAssign(candidates,cfg.alphabet);
+            if(data["stage"]=="web"){stagedRequestId=currentRequestId;targets=assignWebTargets(candidates,{},cfg.alphabet);}
+            else targets=cleanAndAssign(candidates,cfg.alphabet);
             QJsonArray metadata;int scrolls=0;for(auto &t:targets){if(t.kind=="scroll")++scrolls;if(metadata.size()<64)metadata.append(QJsonObject{{"id",t.id},{"role",t.role},{"kind",t.kind},{"code",t.code},{"box",rectToJson(t.box)}});}
             logEvent("targets.assigned",{{"request_id",currentRequestId},{"raw",candidates.size()},{"filtered",targets.size()},{"scroll_regions",scrolls},{"target_metadata",metadata}});
             require(!targets.isEmpty(),"현재 앱에서 클릭할 수 있는 접근성 요소를 찾지 못했습니다");
-            if(!backend->ready()){logEvent("mode.ready_rejected",{{"request_id",currentRequestId}},"warning");cancel();continue;}
+            if(!backend->ready()){logEvent("mode.ready_rejected",{{"request_id",currentRequestId}},"warning");cancel();return;}
+            if(data["stage"]=="web")sendBrowser({{"operation","browser-controls"},{"window",window},{"budget_ms",cfg.timeoutMs-100},{"request_id",stagedRequestId}});
             logEvent("hints.presented",{{"request_id",currentRequestId},{"targets",targets.size()},{"elapsed_ms",started.elapsed()}});
             report(QString("%1개 · %2ms (접근성 %3ms)").arg(targets.size()).arg(started.elapsed()).arg(data["query_ms"].toInt())+(data["source"]=="native-terminal-viewport"?" · 터미널 전체 스크롤":""));draw();
         }catch(const std::exception &e){cancel(QString::fromUtf8(e.what()));}
-    }
 }
 void App::draw(){
-    QString status=selected?QString("SCROLL · %1 ↑ / %2 ↓ · Esc 취소").arg(cfg.up.toUpper(),cfg.down.toUpper()):prefix.toUpper()+" · 노랑 클릭 / 파랑 스크롤 · Esc 취소";
-    for(auto &o:overlays)o->display(selected?QVector<Target>{}:targets,prefix,status,selected);
+    QString status=selected?QString("SCROLL · %1 ↑ / %2 ↓ · Esc 취소").arg(cfg.up.toUpper(),cfg.down.toUpper()):prefix.toUpper()+(newTab?" · 주황 새 탭 열고 전환":" · 노랑 클릭")+" / 파랑 스크롤 · Shift 전환 · Esc 취소";
+    for(auto &o:overlays)o->display(selected?QVector<Target>{}:targets,prefix,status,selected,newTab);
 }
 void App::key(const QString &k){
     logEvent("hint.key",{{"hint_key",k},{"prefix",prefix},{"scroll_mode",selected.has_value()}},"debug");
-    if(busy){cancel("처리 중 추가 입력으로 취소");return;}
+    if(busy){if(selected&&(k==cfg.up||k==cfg.down))return;cancel("처리 중 추가 입력으로 취소");return;}
+    if(k=="toggle-click"){if(!selected){newTab=!newTab;draw();}return;}
     if(selected){
         if(k==cfg.up||k==cfg.down){scrollDirection=k==cfg.up?-1:1;request(selected);}
         else if(k=="backspace")cancel(cfg.triggerLabel+" 두 번 탭으로 다시 선택하세요");return;
@@ -115,7 +141,7 @@ void App::perform(const Target &t){
         if(scrollDirection){auto p=t.box.center();require(backend->act(p,scrollDirection*cfg.steps),"스크롤 대상 또는 창이 변경되었습니다");}
         logEvent("scroll.mode",{{"request_id",currentRequestId},{"target_id",t.id},{"direction",scrollDirection}});draw();
     }else{
-        for(auto &o:overlays)o->clear();auto p=t.box.center();require(backend->act(p,0),"클릭 대상 또는 창이 변경되었습니다");logEvent("action.click_sent",{{"request_id",currentRequestId},{"target_id",t.id}});targets.clear();prefix.clear();report("클릭 완료 · "+cfg.triggerLabel+" 두 번 탭");
+        for(auto &o:overlays)o->clear();auto p=t.box.center();require(backend->act(p,0,newTab),"클릭 대상 또는 창이 변경되었습니다");logEvent("action.click_sent",{{"request_id",currentRequestId},{"target_id",t.id}});targets.clear();prefix.clear();newTab=false;report("클릭 완료 · "+cfg.triggerLabel+" 두 번 탭");
     }
 }
 
@@ -125,12 +151,13 @@ void App::initializeBackend(){
         logEvent("backend.starting");backend=std::make_unique<Backend>(cfg);connect(backend.get(),&Backend::inputEvent,this,&App::inputEvent);
         connect(backend.get(),&Backend::diagnostic,this,[](QString event,QJsonObject fields){logEvent(event,fields,"debug");});logEvent("backend.ready");
         for(auto screen:QApplication::screens())overlays.push_back(std::make_unique<Overlay>(screen,cfg));
+        webNavigator=std::make_unique<WebNavigator>(*backend,cfg,[this]{return busy||!targets.isEmpty()||selected.has_value();});
         startWorker();report("접근성 초기화 중…");
-    }catch(const std::exception &e){backend.reset();overlays.clear();report(QString::fromUtf8(e.what()));QMessageBox::warning(nullptr,"Gikey 시작 안내",QString::fromUtf8(e.what()));}
+    }catch(const std::exception &e){webNavigator.reset();backend.reset();overlays.clear();report(QString::fromUtf8(e.what()));QMessageBox::warning(nullptr,"Gikey 시작 안내",QString::fromUtf8(e.what()));}
 }
 void App::resetEngine(){
     logEvent("backend.reset");
-    cancel();closing=true;worker.kill();worker.waitForFinished(1000);worker.readAllStandardOutput();worker.readAllStandardError();buffer.clear();workerReady=false;backend.reset();overlays.clear();closing=false;initializeBackend();
+    cancel();closing=true;worker.kill();worker.waitForFinished(1000);worker.readAllStandardOutput();worker.readAllStandardError();buffer.clear();workerReady=false;webNavigator.reset();backend.reset();overlays.clear();closing=false;initializeBackend();
 }
 void App::openSettings(){
     try{cancel();SettingsDialog settings(configPath,cfg);if(settings.exec()==QDialog::Accepted){cfg=Config::load(configPath);resetEngine();}}

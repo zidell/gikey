@@ -13,7 +13,9 @@ public:
     ~Backend();
     QJsonObject snapshot();
     bool ready();
-    bool act(const QPointF &point,int wheel);
+    bool act(const QPointF &point,int wheel,bool newTab=false);
+    void setWebContext(const QJsonObject &window,const QJsonObject &context);
+    bool webAction(const QString &key,int steps,bool replay=false,bool discard=false,const QJsonObject &validation={});
     void cancel();
     void heartbeat();
 Q_SIGNALS:
