@@ -3,6 +3,7 @@
 #include "logging.h"
 #include "platform/coordinates.h"
 #include "platform/terminal_targets.h"
+#include "platform/decoration_targets.h"
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QFile>
@@ -269,19 +270,21 @@ QJsonObject Accessibility::request(const QJsonObject &request){
         require(!rectFromJson(w["clientBox"]).isEmpty(),"활성 창 영역이 없습니다");
         if(request.contains("wanted")){
             auto target=Target::fromJson(request["wanted"].toObject());
+            if(target.id.startsWith("native-decoration:")){require(matchesDecorationTarget(w,target),"제목 표시줄 버튼이 변경되었습니다");return {{"valid",true},{"query_ms",d->timer.elapsed()}};}
             if(target.id.startsWith("native-terminal:")){require(matchesTerminalViewport(w,target),"터미널 영역이 변경되었습니다");return {{"valid",true},{"query_ms",d->timer.elapsed()},{"source","native-terminal-viewport"}};}
             return d->validate(w,target);
         }
         auto result=d->collect(w);
-        if(result["targets"].toArray().isEmpty())if(auto target=terminalViewport(w))return {{"targets",QJsonArray{target->json()}},{"source","native-terminal-viewport"},{"query_ms",d->timer.elapsed()},{"visited",d->visited}};
-        return result;
+        if(result["targets"].toArray().isEmpty())if(auto target=terminalViewport(w)){result["targets"]=QJsonArray{target->json()};result["source"]="native-terminal-viewport";}
+        return withDecorationTargets(result,w);
     }catch(const std::exception &e){
         d->diagnostics["timings"]=d->profile();
         if(!request.contains("wanted")&&(d->errorCode=="a11y_app_not_registered"||d->errorCode=="a11y_window_not_exposed")){
             if(auto target=terminalViewport(request["window"].toObject())){
                 logEvent("accessibility.terminal_fallback",{{"cause",d->errorCode},{"box",rectToJson(target->box)}},"info");
-                return {{"targets",QJsonArray{target->json()}},{"source","native-terminal-viewport"},{"query_ms",d->timer.elapsed()},{"visited",d->visited}};
+                return withDecorationTargets({{"targets",QJsonArray{target->json()}},{"source","native-terminal-viewport"},{"query_ms",d->timer.elapsed()},{"visited",d->visited}},request["window"].toObject());
             }
+            if(!decorationTargets(request["window"].toObject()).isEmpty())return withDecorationTargets({{"query_ms",d->timer.elapsed()},{"visited",d->visited}},request["window"].toObject());
         }
         return {{"error",QString::fromUtf8(e.what())},{"error_code",d->errorCode},{"diagnostics",d->diagnostics},{"query_ms",d->timer.elapsed()},{"visited",d->visited}};}
 }

@@ -15,6 +15,8 @@
 #include <pointer_input.h>
 #include <workspace.h>
 #include <window.h>
+#include <kdecoration3/decoration.h>
+#include <kdecoration3/decorationbutton.h>
 #include <wayland_server.h>
 #include <linux/input-event-codes.h>
 #include "tap_detector.h"
@@ -43,6 +45,19 @@ class GikeyInputAdapter : public QObject, public InputEventFilter {
         }
         return active;
     }
+    QJsonArray decorationTargets(Window *w) const {
+        QJsonArray result;
+        auto decoration=w->decoration();if(!decoration)return result;
+        const auto frame=w->frameGeometry();
+        for(auto button:decoration->findChildren<KDecoration3::DecorationButton *>()){
+            if(!button->isVisible()||!button->isEnabled()||!button->acceptedButtons().testFlag(Qt::LeftButton)||button->type()==KDecoration3::DecorationButtonType::Spacer)continue;
+            auto box=button->geometry().translated(frame.topLeft()).intersected(QRectF(frame));
+            if(box.isEmpty()||w->clientGeometry().contains(box.center()))continue;
+            result.append(QJsonObject{{"id","native-decoration:"+w->internalId().toString()+":"+QString::number(quintptr(button),16)},
+                {"role","title bar button"},{"kind","click"},{"box",QJsonArray{box.x(),box.y(),box.width(),box.height()}}});
+        }
+        return result;
+    }
     QJsonObject window() const {
         auto w=currentWindow();if(!w)return {};
         auto g=w->frameGeometry(),c=w->clientGeometry();
@@ -50,7 +65,7 @@ class GikeyInputAdapter : public QObject, public InputEventFilter {
         for(auto p:workspace()->stackingOrder())if(p!=w && p->isShown() && p->isOnCurrentDesktop() && p->isOnCurrentActivity() && p->transientFor()==w&&!p->isTooltip())popup=true;
         return {{"id",w->internalId().toString()},{"pid",int(w->pid())},{"app",w->resourceClass()}, {"title",w->caption()},
             {"box",QJsonArray{g.x(),g.y(),g.width(),g.height()}},
-            {"clientBox",QJsonArray{c.x(),c.y(),c.width(),c.height()}},{"popup",popup},{"menu",w!=workspace()->activeWindow()}};
+            {"clientBox",QJsonArray{c.x(),c.y(),c.width(),c.height()}},{"decorationTargets",decorationTargets(w)},{"popup",popup},{"menu",w!=workspace()->activeWindow()}};
     }
     QString identity() const {auto w=window();w.remove("title");return QString::fromUtf8(QJsonDocument(w).toJson(QJsonDocument::Compact));}
     void cancel(QString reason=""){if(mode){diagnostic("input.cancel",{{"reason",reason},{"previous_mode",mode}});mode=0;events=QJsonArray{QJsonObject{{"type","cancel"}}};Q_EMIT Event("cancel",reason);}expected.clear();taps.reset();}
@@ -135,12 +150,18 @@ public Q_SLOTS:
     void Disable(){enabled=false;cancel();}
     bool Act(double x,double y,int wheel){
         if(mode<2||!live()||expected!=identity())return false;
-        auto w=currentWindow();if(!w||!w->clientGeometry().contains(QPointF(x,y)))return false;
+        auto w=currentWindow();if(!w)return false;
+        bool decorationClick=false;
+        if(!wheel)for(auto value:decorationTargets(w)){
+            auto box=value.toObject()["box"].toArray();
+            if(QRectF(box[0].toDouble(),box[1].toDouble(),box[2].toDouble(),box[3].toDouble()).center()==QPointF(x,y)){decorationClick=true;break;}
+        }
+        if(!decorationClick&&!w->clientGeometry().contains(QPointF(x,y)))return false;
         // Never inject while a modifier is down.
         for(auto k:input()->keyboard()->pressedKeys())if(!swallowed.contains(k))return false;
         injecting=true;
         input()->pointer()->processMotionAbsolute({x,y},now());input()->pointer()->processFrame();
-        if(input()->pointer()->focus()!=w){injecting=false;cancel();return false;}
+        if(decorationClick?input()->pointer()->decoration()!=w->decoratedWindow():input()->pointer()->focus()!=w){injecting=false;cancel();return false;}
         if(wheel){
             input()->pointer()->processAxis(PointerAxis::Vertical,wheel*15,wheel*120,PointerAxisSource::Wheel,false,now());
             input()->pointer()->processFrame();mode=3;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "overlay.h"
 #include <QPainter>
+#include <QPainterPath>
 #include <algorithm>
 #include <QWindow>
 #ifdef GIKEY_KDE
@@ -32,31 +33,34 @@ void Overlay::clear(){targets.clear();prefix.clear();status.clear();selected.res
 void Overlay::paintEvent(QPaintEvent *){
     QPainter p(this);p.setRenderHint(QPainter::Antialiasing);if(demo)p.fillRect(rect(),QColor("#20252d"));
     auto origin=screen->geometry().topLeft();QPointF offset(-origin.x(),-origin.y());
-    p.setFont(QFont("monospace",cfg.fontSize,QFont::Bold));auto fm=p.fontMetrics();
+    p.setFont(QFont("sans-serif",cfg.fontSize,QFont::Bold));auto fm=p.fontMetrics();
     auto outline=[&](const Target &t){p.setBrush(Qt::NoBrush);p.setPen(QPen(cfg.scrollColor,cfg.borderWidth));p.drawRect(t.box.translated(offset).adjusted(1,1,-1,-1));};
     for(auto &t:targets)if(t.kind=="scroll"&&t.code.startsWith(prefix))outline(t);if(selected)outline(*selected);
     QVector<QRectF> labels;
     for(auto &t:targets){
         if(!t.code.startsWith(prefix)||!QRectF(screen->geometry()).intersects(t.box))continue;
         QString text=t.code.toUpper();
-        // Position ink, not fixed-width font cells: side bearings otherwise
-        // leave large gaps even with zero configured padding.
-        QVector<QRect> glyphs;double inkWidth=0;QRect inkBounds;
-        for(auto ch:text){auto bounds=fm.tightBoundingRect(QString(ch));glyphs.append(bounds);inkBounds=inkBounds.united(bounds);inkWidth+=bounds.width();}
-        inkWidth+=std::max(0,int(text.size())-1); // One pixel between visible glyphs.
+        // Pack actual glyph outlines; integer font bounds include raster margins
+        // that otherwise widen the apparent gap between every pair of letters.
+        constexpr double glyphGap=.75;
+        QVector<QPainterPath> glyphs;double inkWidth=0;QRectF inkBounds;
+        for(auto ch:text){QPainterPath glyph;glyph.addText(0,0,p.font(),QString(ch));auto bounds=glyph.boundingRect();glyphs.append(glyph);inkBounds=inkBounds.united(bounds);inkWidth+=bounds.width();}
+        inkWidth+=std::max(0,int(text.size())-1)*glyphGap;
         double tw=inkWidth+2*cfg.paddingX,th=inkBounds.height()+2*cfg.paddingY;
         auto r=t.box.translated(offset);bool scroll=t.kind=="scroll";
         // Anchors are the target's upper-left and the scroll region's upper-right.
+        bool compact=!scroll&&(t.role=="title bar button"||(r.width()<=40&&r.height()<=40));
         double x=scroll?r.right()-tw-3:r.left(),y=r.top();
+        if(compact){x=r.center().x()-tw/2;y=r.bottom()-th/2;if(y+th>height())y=r.top()-th/2;}
         QRectF label(std::clamp(x,0.,std::max(0.,width()-tw)),std::clamp(y,0.,std::max(0.,height()-th)),tw,th);
         // Never drift far from the target to resolve collisions. Test adjacent
         // positions inside its top edge, otherwise preserve the requested anchor.
         auto overlaps=[&](const QRectF &box){return std::any_of(labels.cbegin(),labels.cend(),[&](auto &b){return box.adjusted(-1,-1,1,1).intersects(b);});};
-        if(overlaps(label)){for(int n=1;n<=3;++n){auto next=label.translated(scroll?-n*(tw+2):n*(tw+2),0);if(r.contains(next)&&!overlaps(next)){label=next;break;}}}
+        if(overlaps(label)){for(int n=1;n<=3;++n){auto next=label.translated(scroll?-n*(tw+2):n*(tw+2),0);if((compact?QRectF(rect()).contains(next):r.contains(next))&&!overlaps(next)){label=next;break;}}}
         labels.append(label);QColor color=scroll?cfg.scrollColor:cfg.clickColor;
         p.setBrush(color);p.setPen(QPen(QColor("#202020"),1));p.drawRoundedRect(label,3,3);
         double baseline=label.y()+cfg.paddingY-inkBounds.top(),cursor=label.x()+cfg.paddingX;
-        for(int i=0;i<text.size();++i){QColor ink("#101010");if(i<prefix.size())ink.setAlphaF(cfg.matchedOpacity);p.setPen(ink);p.drawText(QPointF(cursor-glyphs[i].left(),baseline),QString(text[i]));cursor+=glyphs[i].width()+1;}
+        for(int i=0;i<text.size();++i){QColor ink("#101010");if(i<prefix.size())ink.setAlphaF(cfg.matchedOpacity);auto bounds=glyphs[i].boundingRect();p.fillPath(glyphs[i].translated(cursor-bounds.left(),baseline),ink);cursor+=bounds.width()+glyphGap;}
     }
     if(!status.isEmpty()){
         // A small static mode indicator; it does not receive keyboard focus.

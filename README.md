@@ -26,12 +26,12 @@ Linux 기본 실행은 빌드 후 사용자 systemd 서비스에서 트레이 �
 - Windows: [설치·권한·최종 테스트](docs/windows.md), `./run.ps1 -BuildOnly` → `build/Release/gikey.exe`
 - 빌드·테스트는 각 로컬 OS에서 수행합니다. GitHub Actions 워크플로는 사용하지 않습니다. 기본 빌드 스크립트는 성공 후 기존 앱을 정상 종료하고 새 버전으로 재실행합니다. 실패하면 기존 앱을 유지합니다.
 
-필요한 의존성을 자동으로 시스템에 설치하지 않습니다. Linux는 CMake·컴파일러·Qt 6·KWin SDK·AT-SPI/GObject·LayerShellQt 개발 패키지가 필요합니다. Windows·macOS 빌드는 KWin·AT-SPI 패키지에 의존하지 않습니다. 실행에 Python은 필요하지 않습니다.
+필요한 의존성을 자동으로 시스템에 설치하지 않습니다. Linux는 CMake·컴파일러·Qt 6·KWin SDK·AT-SPI/GObject·LayerShellQt·KDecoration3 개발 패키지가 필요합니다. Windows·macOS 빌드는 KWin·AT-SPI 패키지에 의존하지 않습니다. 실행에 Python은 필요하지 않습니다.
 
 ## 조작
 
 1. 같은 쪽 Ctrl 또는 Cmd를 두 번 눌렀다 떼면 현재 창에 힌트가 표시됩니다.
-2. **노란 힌트**를 입력하면 해당 대상을 한 번 클릭하고 종료합니다. 위치는 각 요소의 **좌상단**입니다.
+2. **노란 힌트**를 입력하면 해당 대상을 한 번 클릭하고 종료합니다. 위치는 각 요소의 **좌상단**이며, 작은 버튼과 제목 표시줄 버튼은 아이콘을 가리지 않도록 버튼 아래쪽 경계에 반쯤 걸쳐 표시합니다.
 3. **파란 힌트**를 입력하면 그 영역의 스크롤 모드입니다. 위치는 **우상단**이고, 영역 전체에 파란 테두리를 표시합니다.
 4. 스크롤 모드에서 **D = 위 / F = 아래**입니다.
 5. **Esc**는 인식 대기·힌트·스크롤 모드 취소, **Backspace**는 힌트 한 글자 취소입니다. 스크롤 모드의 Backspace는 종료합니다.
@@ -66,13 +66,13 @@ macOS에서 손쉬운 사용·입력 모니터링이 필요하면 첫 실행에 
 
 ```toml
 trigger = "double_ctrl"
-alphabet = "qwertasdfgzxcvb"
+alphabet = "asdfgqwertzxcvb"
 ctrl_side = "either" # left / right / either; macOS에서는 Cmd 쪽 선택
 
 [timing]
 double_tap_ms = 320
 max_hold_ms = 220
-recognition_timeout_ms = 1200
+recognition_timeout_ms = 4500
 
 [scroll]
 up = "d"
@@ -101,6 +101,8 @@ trigger = "double_cmd"
 ## 범위와 한계
 
 활성 창의 보이는 컨트롤만 읽고 모든 부모 viewport 경계로 좌표를 자릅니다. 스크롤 밖 항목은 제외하고, 일부만 보이면 보이는 부분 안을 클릭합니다. 다른 창과의 가림 관계는 계산하지 않습니다. 별도 팝업·모달·브라우저 접근성 지원은 OS와 앱마다 달라 실기 검증이 필요합니다.
+
+KDE Wayland에서는 창 관리자가 제공하는 제목 표시줄 버튼(최소화·최대화·닫기·창 메뉴 등)도 노란 힌트에 포함합니다. 현재 테마가 공개하는 실제 버튼 중 보이고 활성화된 버튼만 사용하며, 선택 시 창·버튼 위치와 입력 대상을 재확인합니다. 앱이 직접 그리는 제목 표시줄은 기존 접근성 조회를 사용합니다.
 
 일반 텍스트·아이콘·패널은 클릭 대상으로 만들지 않고, 같은 동작의 중첩 노드와 중복 경계를 합칩니다. 탭 안 닫기 버튼 같은 독립 동작은 접근성으로 제공될 때 유지합니다. 캔버스·커스텀 컨트롤·숨김 스크롤바 등은 누락될 수 있습니다.
 
