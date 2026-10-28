@@ -120,7 +120,7 @@ Meta+Ctrl + 커서 (6,6) 이동 후 창 크기가 (800,628.57)→(805.71,634.29)
 | Okular | Next Page 버튼 힌트 → 페이지 번호 1→2와 `Gikey validation page 2` 확인; 본문 스크롤 영역 F → 첫 표시 행 변경; Esc 취소 |
 | Gwenview | Zoom In 힌트 → 68%→71%; Show Thumbnails 체크박스 힌트 → 썸네일 패널 표시 및 체크 상태 확인 |
 | Ark | 이름 열의 두 번째 파일 선택 → Preview 등 관련 버튼 활성화; 다른 메타데이터 열에는 항목 힌트 중복 없음; 목록 스크롤 선택 후 F → 첫 표시 항목 1→8 부근; Open Menu 힌트 → 실제 메뉴 표시 |
-| KCalc | Seven 힌트 → 표시값 7; All clear 힌트 → 표시값 0 |
+| KCalc | Seven 힌트 → 표시값 7; All clear 힌트 → 입력값 7이 사라지고 표시 초기화 |
 | Konsole | 테스트 Python 프로세스의 실제 스크롤백 영역 선택 후 D로 첫 표시 행 110→101; Esc 후 일반 텍스트 전달, Python의 `Typed: gikey typing test` 확인 (셸 명령 실행 없음) |
 | System Settings | KDE Wallet의 Access Control 탭을 힌트로 선택 → 해당 탭 내용 표시; Wallet Preferences 탭으로 복귀; 비활성 Apply·Reset 등은 힌트 제외. 설정값 변경 없음 |
 
