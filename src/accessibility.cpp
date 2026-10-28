@@ -140,7 +140,7 @@ struct Accessibility::Private {
                 batched=true;logEvent("atspi.collection",{{"matches",int(matches->len)},{"ancestors",attached.size()},{"elapsed_ms",timer.elapsed()}},"debug");
             }
         }
-        struct Pending {Ref<AtspiAccessible> node;QStringList ancestors,scrollAncestors;int depth;QRectF clip;QTransform transform;};
+        struct Pending {Ref<AtspiAccessible> node;QStringList ancestors,scrollAncestors;int depth;QRectF clip;QTransform transform;bool insideDocument=false;};
         QVector<Pending> pending{{root,{},{},0,rectFromJson(window["clientBox"]),QTransform::fromTranslate(offset.x(),offset.y())}};
         while(!pending.isEmpty()){
             check();auto item=pending.takeLast();++visited;auto node=item.node;auto metadataStart=timer.nsecsElapsed();auto states=owned(atspi_accessible_get_state_set(node.get()));
@@ -175,7 +175,7 @@ struct Accessibility::Private {
                     // Chromium's UI uses logical coordinates while renderer
                     // documents may expose device pixels. Anchor the document
                     // to its native content viewport after verifying uniform scale.
-                    auto adjusted=documentToViewport(native,item.clip,transform);
+                    auto adjusted=documentToViewport(native,item.clip,transform,item.insideDocument);
                     if(adjusted!=transform){transform=adjusted;
                         logEvent("atspi.document_coordinates",{{"source_box",rectToJson(native)},{"viewport",rectToJson(item.clip)},{"scale",transform.m11()}},"debug");
                     }
@@ -219,7 +219,7 @@ struct Accessibility::Private {
                 }
             }
             int count=batched?branches.value(id).size():childCount(node.get());require(count<=1500&&(item.depth<40||!count),"접근성 트리 크기 제한");
-            for(int i=count-1;i>=0;--i){auto c=batched?branches.value(id)[i]:child(node.get(),i);if(c){auto ancestors=item.ancestors;ancestors.append(id);pending.append({c,ancestors,scrollChain,item.depth+1,clip,transform});}}
+            for(int i=count-1;i>=0;--i){auto c=batched?branches.value(id)[i]:child(node.get(),i);if(c){auto ancestors=item.ancestors;ancestors.append(id);pending.append({c,ancestors,scrollChain,item.depth+1,clip,transform,item.insideDocument||role=="document web"});}}
         }
         // Virtualized item views can mark all children showing while returning
         // no usable rectangle for offscreen items. Compare the exported direct

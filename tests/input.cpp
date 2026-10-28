@@ -20,6 +20,8 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     auto scaled=nativeToLogical({400,200,200,100},displays);require(scaled==QRectF(200,100,100,50),"DPI rectangle mapping failed");require(logicalToNative({250,125},displays)==QPointF(500,250),"DPI point mapping failed");require(nativeToLogical({-1800,100,300,50},displays)==QRectF(-1800,100,300,50),"Negative screen mapping failed");
     auto doc=documentToViewport({334,65,2226,1375},{239,47,1590,982},{});
     auto button=doc.mapRect(QRectF{422,309,159,78});require(std::abs(button.x()-301.857)<.01&&std::abs(button.y()-221.286)<.01,"Chromium mixed coordinate mapping failed");
+    require(documentToViewport({400,200,1800,2400},{300,150,900,500},doc,true)==doc,"Clipped nested document must retain renderer coordinates");
+    require(documentToViewport({0,0,1000,2000},{0,0,1000,500},{},true).isIdentity(),"Nested logical document must not infer scale from overflow");
     auto negative=documentToViewport({-2240,140,1400,700},{-1600,100,1000,500},{});
     require(negative.mapRect(QRectF{-2100,280,140,70})==QRectF(-1500,200,100,50),"Document mapping on negative origins failed");
     require(documentToViewport({10,20,500,300},{10,20,500,300},{}).isIdentity(),"Logical document coordinates were scaled twice");

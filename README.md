@@ -80,7 +80,7 @@ down = "f"
 steps = 3
 
 [appearance]
-font_size = 10
+font_size = 11
 padding_x = 2
 padding_y = 2
 matched_opacity = 0.3
@@ -153,5 +153,5 @@ Ghostty의 기존 프로세스가 접근성을 제공하지 않아도 `Ctrl × 2
 영역을 사용합니다. 파일 목록·트리·사이드바 항목도 힌트에 포함하며 표의 다른
 열에 같은 파일의 힌트를 중복 할당하지 않습니다.
 
-기본 인식 제한은 1800ms이며 결과가 준비되면 즉시 표시합니다. 설정 GUI 또는
+기본 인식 제한은 4500ms이며 결과가 준비되면 즉시 표시합니다. 설정 GUI 또는
 `config.toml`의 `timing.recognition_timeout_ms`에서 조정할 수 있습니다.

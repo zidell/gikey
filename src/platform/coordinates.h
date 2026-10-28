@@ -21,8 +21,9 @@ inline QPointF logicalToNative(const QPointF &point,const QJsonArray &displays){
 
 // A browser renderer can use device pixels inside a logical native viewport.
 // Only infer that boundary when both dimensions agree on one scale.
-inline QTransform documentToViewport(const QRectF &native,const QRectF &viewport,const QTransform &current){
-    if(native.isEmpty()||viewport.isEmpty())return current;
+inline QTransform documentToViewport(const QRectF &native,const QRectF &viewport,const QTransform &current,bool insideDocument=false){
+    // Nested documents inherit renderer coordinates, even when clipped.
+    if(insideDocument||native.isEmpty()||viewport.isEmpty())return current;
     auto mapped=current.mapRect(native);
     if(mapped.width()<=viewport.width()+3&&mapped.height()<=viewport.height()+3)return current;
     auto scale=viewport.width()/native.width(),other=viewport.height()/native.height();
