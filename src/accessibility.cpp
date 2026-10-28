@@ -47,7 +47,7 @@ struct Accessibility::Private {
     QElapsedTimer timer;
     int budget=1000,visited=0;
     qint64 metadataNs=0,geometryNs=0,actionNs=0;
-    QJsonObject profile(){return {{"visited",visited},{"metadata_ms",metadataNs/1000000},{"geometry_ms",geometryNs/1000000},{"actions_ms",actionNs/1000000},{"elapsed_ms",timer.elapsed()}};}
+    QJsonObject profile(){QJsonObject roles;for(auto &role:roleCache)roles[role]=roles[role].toInt()+1;return {{"visited",visited},{"roles",roles},{"metadata_ms",metadataNs/1000000},{"geometry_ms",geometryNs/1000000},{"actions_ms",actionNs/1000000},{"elapsed_ms",timer.elapsed()}};}
     QJsonObject diagnostics;QString errorCode="accessibility_query_failed";
     void check(){if(timer.elapsed()>=budget){errorCode="accessibility_query_timeout";throw std::runtime_error("접근성 조회 시간 제한에 도달했습니다");}if(visited>=5000){errorCode="accessibility_tree_limit";throw std::runtime_error("접근성 트리 조회 제한에 도달했습니다");}}
     void prepare(const QJsonObject &window){
@@ -63,6 +63,27 @@ struct Accessibility::Private {
             if(int(pid)!=window["pid"].toInt())continue;
             ++matchedApps;
             atspi_accessible_clear_cache_single(app.get());
+            if(window["menu"].toBool()){
+                QVector<Ref<AtspiAccessible>> pending;
+                for(int j=0,n=childCount(app.get());j<std::min(n,100);++j)if(auto r=child(app.get(),j))pending.append(r);
+                int scanned=0;
+                while(!pending.isEmpty()){
+                    check();require(++scanned<=500,"메뉴 조회 제한에 도달했습니다");auto r=pending.takeLast();
+                    auto states=owned(atspi_accessible_get_state_set(r.get()));if(!isVisible(states.get()))continue;
+                    auto role=cachedRole(r.get());
+                    if(role=="popup menu"){
+                        auto comp=owned(atspi_accessible_get_component_iface(r.get()));
+                        if(comp){auto b=nodeBounds(comp.get()),native=rectFromJson(window["clientBox"]);
+                            logEvent("atspi.menu_geometry",{{"box",rectToJson(b)},{"native",rectToJson(native)}},"debug");
+                            if(std::abs(b.width()-native.width())<=3&&std::abs(b.height()-native.height())<=3)roots.append(r);
+                        }
+                    }
+                    if(isItemRole(role)||QStringList{"list","tree","table","text","static","document web"}.contains(role))continue;
+                    for(int j=0,n=childCount(r.get());j<std::min(n,100);++j)if(auto c=child(r.get(),j))pending.append(c);
+                }
+                logEvent("atspi.menu_scan",{{"visited",scanned},{"matched",roots.size()}},"debug");
+                continue;
+            }
             for(int j=0,nc=childCount(app.get());j<std::min(nc,100);++j){check();auto r=child(app.get(),j);if(!r)continue;
                 // Chromium lazily exports its renderer tree when an assistive
                 // client queries extended attributes (AtkGetAttributes).
@@ -85,7 +106,7 @@ struct Accessibility::Private {
     }
     QJsonObject collect(const QJsonObject &window){
         prepare(window);errorCode="accessibility_query_failed";nodes.clear();transforms.clear();QVector<Target> targets,bars;QHash<QString,Target> containers,scrolls;QSet<QString> evidence;
-        const QSet<QString> clicks={"push button","button","toggle button","check box","radio button","entry","password text","link","combo box","menu item","check menu item","radio menu item","page tab","spin button"};
+        const QSet<QString> clicks={"push button","push button menu","button","toggle button","check box","radio button","entry","password text","link","combo box","menu item","check menu item","radio menu item","page tab","spin button"};
         const QSet<QString> scrollRoles={"scroll pane","document web","document frame","document text","viewport"};
         QHash<QString,QVector<Ref<AtspiAccessible>>> branches;bool batched=false;
         auto collection=owned(atspi_accessible_get_collection_iface(root.get()));
@@ -96,7 +117,7 @@ struct Accessibility::Private {
             if(state(rootState.get(),ATSPI_STATE_SENSITIVE))atspi_state_set_add(required.get(),ATSPI_STATE_SENSITIVE);
             else if(state(rootState.get(),ATSPI_STATE_ENABLED))atspi_state_set_add(required.get(),ATSPI_STATE_ENABLED);
             auto roles=g_array_new(FALSE,FALSE,sizeof(AtspiRole));
-            for(auto role:{ATSPI_ROLE_PUSH_BUTTON,ATSPI_ROLE_TOGGLE_BUTTON,ATSPI_ROLE_CHECK_BOX,ATSPI_ROLE_RADIO_BUTTON,ATSPI_ROLE_ENTRY,ATSPI_ROLE_PASSWORD_TEXT,ATSPI_ROLE_LINK,ATSPI_ROLE_COMBO_BOX,ATSPI_ROLE_MENU_ITEM,ATSPI_ROLE_CHECK_MENU_ITEM,ATSPI_ROLE_RADIO_MENU_ITEM,ATSPI_ROLE_PAGE_TAB,ATSPI_ROLE_SPIN_BUTTON,ATSPI_ROLE_TABLE_CELL,ATSPI_ROLE_LIST_ITEM,ATSPI_ROLE_TREE_ITEM,ATSPI_ROLE_TABLE_ROW,ATSPI_ROLE_COLUMN_HEADER,ATSPI_ROLE_ROW_HEADER,ATSPI_ROLE_TEXT,ATSPI_ROLE_SCROLL_PANE,ATSPI_ROLE_DOCUMENT_WEB,ATSPI_ROLE_DOCUMENT_FRAME,ATSPI_ROLE_DOCUMENT_TEXT,ATSPI_ROLE_VIEWPORT,ATSPI_ROLE_SCROLL_BAR,ATSPI_ROLE_SECTION})g_array_append_val(roles,role);
+            for(auto role:{ATSPI_ROLE_PUSH_BUTTON,ATSPI_ROLE_PUSH_BUTTON_MENU,ATSPI_ROLE_TOGGLE_BUTTON,ATSPI_ROLE_CHECK_BOX,ATSPI_ROLE_RADIO_BUTTON,ATSPI_ROLE_ENTRY,ATSPI_ROLE_PASSWORD_TEXT,ATSPI_ROLE_LINK,ATSPI_ROLE_COMBO_BOX,ATSPI_ROLE_MENU_ITEM,ATSPI_ROLE_CHECK_MENU_ITEM,ATSPI_ROLE_RADIO_MENU_ITEM,ATSPI_ROLE_PAGE_TAB,ATSPI_ROLE_SPIN_BUTTON,ATSPI_ROLE_TABLE_CELL,ATSPI_ROLE_LIST_ITEM,ATSPI_ROLE_TREE_ITEM,ATSPI_ROLE_TABLE_ROW,ATSPI_ROLE_COLUMN_HEADER,ATSPI_ROLE_ROW_HEADER,ATSPI_ROLE_TEXT,ATSPI_ROLE_SCROLL_PANE,ATSPI_ROLE_DOCUMENT_WEB,ATSPI_ROLE_DOCUMENT_FRAME,ATSPI_ROLE_DOCUMENT_TEXT,ATSPI_ROLE_VIEWPORT,ATSPI_ROLE_SCROLL_BAR,ATSPI_ROLE_SECTION})g_array_append_val(roles,role);
             auto rule=owned(atspi_match_rule_new(required.get(),ATSPI_Collection_MATCH_ALL,nullptr,ATSPI_Collection_MATCH_ALL,roles,ATSPI_Collection_MATCH_ANY,nullptr,ATSPI_Collection_MATCH_ALL,FALSE));g_array_unref(roles);
             GError *error=nullptr;auto matches=atspi_collection_get_matches(collection.get(),rule.get(),ATSPI_Collection_SORT_ORDER_CANONICAL,1500,TRUE,&error);
             std::shared_ptr<GArray> result(matches,[](GArray *array){if(!array)return;for(guint i=0;i<array->len;++i){auto node=g_array_index(array,AtspiAccessible*,i);if(node)g_object_unref(node);}g_array_unref(array);});
@@ -129,7 +150,24 @@ struct Accessibility::Private {
             // round trip for every text run on long documents.
             if(role=="static"||(role=="text"&&!state(states.get(),ATSPI_STATE_EDITABLE)&&childCount(node.get())==0))continue;
             auto comp=owned(atspi_accessible_get_component_iface(node.get()));bool visible=isVisible(states.get());
-            if(comp&&!visible){logEvent("atspi.subtree_pruned",{{"reason","not_visible"},{"depth",item.depth},{"root",item.depth==0}},"debug");continue;}
+            if(!visible&&(comp||isItemRole(role))){
+                // Some item views (Dolphin) expose their viewport and offscreen
+                // items but no scrollbar. Use geometric overflow as evidence,
+                // never label hidden items themselves.
+                if(isItemRole(role)&&!item.ancestors.isEmpty()){
+                    auto parent=item.ancestors.last();
+                    if(containers.contains(parent)){
+                        // Virtualized lists may return an empty rectangle for
+                        // offscreen items. Hidden direct items in a visible list
+                        // still demonstrate content beyond its viewport.
+                        if(containers[parent].role=="list")evidence.insert(parent);
+                        if(comp){auto r=item.transform.mapRect(nodeBounds(comp.get()));
+                            if(!r.isEmpty()&&r.width()>2&&r.height()>2&&r.right()>item.clip.left()&&r.left()<item.clip.right()&&!item.clip.adjusted(-2,-2,2,2).contains(r))evidence.insert(parent);
+                        }
+                    }
+                }
+                logEvent("atspi.subtree_pruned",{{"reason","not_visible"},{"depth",item.depth},{"root",item.depth==0}},"debug");continue;
+            }
             auto clip=item.clip;auto scrollChain=item.scrollAncestors;
             auto transform=item.transform;
             if(comp){auto geometryStart=timer.nsecsElapsed();auto native=nodeBounds(comp.get());geometryNs+=timer.nsecsElapsed()-geometryStart;
@@ -143,6 +181,10 @@ struct Accessibility::Private {
                     }
                 }
                 transforms.insert(id,transform);auto raw=transform.mapRect(native);clip=clipToViewport(raw,item.clip);
+                if(isItemRole(role)&&!item.ancestors.isEmpty()){
+                    auto parent=item.ancestors.last();
+                    if(containers.contains(parent)&&!raw.isEmpty()&&raw.right()>item.clip.left()&&raw.left()<item.clip.right()&&!item.clip.adjusted(-2,-2,2,2).contains(raw))evidence.insert(parent);
+                }
                 // An empty ancestor intersection prunes the entire subtree. Never
                 // fall back to the larger parent clip when a viewport is offscreen.
                 if(clip.isEmpty()){logEvent("atspi.subtree_pruned",{{"reason","outside_viewport"},{"depth",item.depth}},"debug");continue;}
@@ -179,7 +221,17 @@ struct Accessibility::Private {
             int count=batched?branches.value(id).size():childCount(node.get());require(count<=1500&&(item.depth<40||!count),"접근성 트리 크기 제한");
             for(int i=count-1;i>=0;--i){auto c=batched?branches.value(id)[i]:child(node.get(),i);if(c){auto ancestors=item.ancestors;ancestors.append(id);pending.append({c,ancestors,scrollChain,item.depth+1,clip,transform});}}
         }
+        // Virtualized item views can mark all children showing while returning
+        // no usable rectangle for offscreen items. Compare the exported direct
+        // item count with the rendered items rather than inventing coordinates.
+        for(auto it=containers.cbegin();it!=containers.cend();++it)if(it->role=="list"){
+            int rendered=0;for(auto &t:targets)if(isItemRole(t.role)&&!t.ancestors.isEmpty()&&t.ancestors.last()==it.key())++rendered;
+            if(rendered>0&&childCount(nodes[it.key()].get())>rendered)evidence.insert(it.key());
+        }
         for(auto it=scrolls.cbegin();it!=scrolls.cend();++it)if(evidence.contains(it.key())||it->role=="scroll pane")targets.append(it.value());
+        for(auto &id:evidence)if(containers.contains(id)&&!scrolls.contains(id)){
+            auto t=containers[id];t.name=nodeName(nodes[id].get());targets.append(t);
+        }
         for(auto &bar:bars){bool vertical=bar.box.height()>bar.box.width();
             for(auto it=bar.ancestors.crbegin();it!=bar.ancestors.crend();++it){if(!containers.contains(*it))continue;auto p=containers[*it];
                 double pa=p.box.width()*p.box.height(),ba=bar.box.width()*bar.box.height();

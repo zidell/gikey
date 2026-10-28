@@ -25,13 +25,22 @@ KdeBridge::KdeBridge(const Config &cfg,bool readOnly){
     auto existing=std::make_unique<QDBusInterface>("org.kde.KWin","/Gikey","org.gikey.Input",bus);
     QDBusReply<QString> snap=existing->call("Snapshot");
     if(snap.isValid()){
-        if(!readOnly){
-            QDBusReply<bool> active=existing->call("IsLive");
-            require(active.isValid()&&!active.value(),"Gikey이 이미 실행 중입니다");
+        if(readOnly){guard=std::move(existing);return;}
+        QDBusReply<bool> active=existing->call("IsLive");
+        require(active.isValid()&&!active.value(),"Gikey이 이미 실행 중입니다");
+        // A surviving adapter may be from an older executable. Never silently
+        // configure it as if it were the just-built implementation.
+        QDBusInterface scripts("org.kde.KWin","/Scripting","org.kde.kwin.Scripting",bus);
+        QStringList owners{"gikey-cpp-runtime"};
+        auto pattern=QRegularExpression("^gikey-.*-(\\d+)-app\\.jsonl$");
+        for(auto &file:QDir(cache+"/logs").entryList({"*-app.jsonl"},QDir::Files)){
+            auto match=pattern.match(file);if(match.hasMatch())owners.append("gikey-cpp-"+match.captured(1));
         }
-        guard=std::move(existing);
-        if(!readOnly){require(call<bool>("Configure",cfg.tapMs,cfg.holdMs,cfg.side),"Ctrl 트리거 설정 실패");own=true;}
-        return;
+        owners.removeDuplicates();
+        for(auto &owner:owners){QDBusReply<bool> present=scripts.call("isScriptLoaded",owner);if(present.isValid()&&present.value()){scripts.call("unloadScript",owner);logEvent("backend.stale_adapter_unloaded",{{"script",owner}});}}
+        QDBusInterface fresh("org.kde.KWin","/Gikey","org.gikey.Input",bus);
+        QDBusReply<QString> remaining=fresh.call("Snapshot");
+        require(!remaining.isValid(),"구버전 Gikey 어댑터를 제거하지 못했습니다. KDE 세션 재시작이 필요합니다");
     }
     QDBusInterface kwin("org.kde.KWin","/KWin","org.kde.KWin",bus);QDBusReply<QString> info=kwin.call("supportInformation");require(info.isValid(),"KWin에 연결할 수 없습니다");
     auto sdk=readFile("/usr/include/kwin/config-kwin.h");
@@ -45,7 +54,7 @@ KdeBridge::KdeBridge(const Config &cfg,bool readOnly){
     writeFile(directory+"/qmldir","module Gikey.Native"+hash+"\nplugin gikey\n");
     writeFile(directory+"/main.qml","import QtQuick\nimport \".\" as Tap\nTap.Hints {}\n");lock.unlock();
     scripting=std::make_unique<QDBusInterface>("org.kde.KWin","/Scripting","org.kde.kwin.Scripting",bus);
-    scriptName="gikey-cpp-"+QString::number(getpid());QDBusReply<int> sid=scripting->call("loadDeclarativeScript",directory+"/main.qml",scriptName);require(sid.isValid()&&sid.value()>=0,"KWin 스크립트 로드 실패");loaded=true;
+    scriptName="gikey-cpp-runtime";QDBusReply<int> sid=scripting->call("loadDeclarativeScript",directory+"/main.qml",scriptName);require(sid.isValid()&&sid.value()>=0,"KWin 스크립트 로드 실패");loaded=true;
     try{
         QDBusInterface script("org.kde.KWin","/Scripting/Script"+QString::number(sid.value()),"org.kde.kwin.Script",bus);
         auto reply=script.call("run");require(reply.type()!=QDBusMessage::ErrorMessage,"KWin 스크립트 실행 실패: "+reply.errorMessage());

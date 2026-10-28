@@ -34,14 +34,23 @@ class GikeyInputAdapter : public QObject, public InputEventFilter {
     bool live() const {return enabled && lease.isValid() && lease.elapsed()<2000 && !locked();}
     void diagnostic(QString name,QJsonObject fields={}){Q_EMIT Diagnostic(name,QString::fromUtf8(QJsonDocument(fields).toJson(QJsonDocument::Compact)));}
     void event(QString type, QString key=""){if(events.size()<128){events.append(QJsonObject{{"type",type},{"key",key}});Q_EMIT Event(type,key);}else cancel();}
+    Window *currentWindow() const {
+        auto active=workspace()->activeWindow();if(!active)return nullptr;
+        auto stack=workspace()->stackingOrder();
+        for(auto it=stack.crbegin();it!=stack.crend();++it){auto p=*it;
+            if(!p->isShown()||!p->isOnCurrentDesktop()||!p->isOnCurrentActivity()||!p->isPopupWindow()||p->isTooltip()||p->pid()!=active->pid())continue;
+            auto parent=p->transientFor();for(int depth=0;parent&&depth<16;++depth,parent=parent->transientFor())if(parent==active)return p;
+        }
+        return active;
+    }
     QJsonObject window() const {
-        auto w=workspace()->activeWindow();if(!w)return {};
+        auto w=currentWindow();if(!w)return {};
         auto g=w->frameGeometry(),c=w->clientGeometry();
         bool popup=false;
-        for(auto p:workspace()->stackingOrder())if(p!=w && p->isShown() && p->isOnCurrentDesktop() && p->isOnCurrentActivity() && p->transientFor()==w)popup=true;
+        for(auto p:workspace()->stackingOrder())if(p!=w && p->isShown() && p->isOnCurrentDesktop() && p->isOnCurrentActivity() && p->transientFor()==w&&!p->isTooltip())popup=true;
         return {{"id",w->internalId().toString()},{"pid",int(w->pid())},{"app",w->resourceClass()}, {"title",w->caption()},
             {"box",QJsonArray{g.x(),g.y(),g.width(),g.height()}},
-            {"clientBox",QJsonArray{c.x(),c.y(),c.width(),c.height()}},{"popup",popup}};
+            {"clientBox",QJsonArray{c.x(),c.y(),c.width(),c.height()}},{"popup",popup},{"menu",w!=workspace()->activeWindow()}};
     }
     QString identity() const {auto w=window();w.remove("title");return QString::fromUtf8(QJsonDocument(w).toJson(QJsonDocument::Compact));}
     void cancel(QString reason=""){if(mode){diagnostic("input.cancel",{{"reason",reason},{"previous_mode",mode}});mode=0;events=QJsonArray{QJsonObject{{"type","cancel"}}};Q_EMIT Event("cancel",reason);}expected.clear();taps.reset();}
@@ -126,7 +135,7 @@ public Q_SLOTS:
     void Disable(){enabled=false;cancel();}
     bool Act(double x,double y,int wheel){
         if(mode<2||!live()||expected!=identity())return false;
-        auto w=workspace()->activeWindow();if(!w||!w->clientGeometry().contains(QPointF(x,y)))return false;
+        auto w=currentWindow();if(!w||!w->clientGeometry().contains(QPointF(x,y)))return false;
         // Never inject while a modifier is down.
         for(auto k:input()->keyboard()->pressedKeys())if(!swallowed.contains(k))return false;
         injecting=true;
