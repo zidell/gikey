@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "platform/web_input_session.h"
+#include <QCoreApplication>
+#include <cstdio>
+int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
+    Config cfg;WebInputSession s(cfg);
+    QJsonObject w{{"id","1"},{"pid",42},{"app","com.google.Chrome"},{"box",rectToJson({0,0,900,700})},{"clientBox",rectToJson({0,0,900,700})}};
+    QJsonObject body{{"safe",true},{"focus","body"},{"document","page"},{"viewport",rectToJson({0,100,900,600})},{"scrollPoint",QJsonArray{875,400}}};
+    QJsonObject editor{{"safe",false},{"textInput",true},{"focus","editor"}};
+    QStringList emitted,replayed;QVector<WebShortcut> chords;QVector<QPair<int,bool>> wheels;
+    s.window=[&]{return w;};s.emitKey=[&](QString k){emitted.append(k);};
+    s.replay=[&](const QString &text,const QJsonObject &expected){require(sameWindow(w,expected),"Replay crossed windows");replayed.append(text);return true;};
+    s.shortcut=[&](const WebShortcut &key,const QJsonObject &expected){require(sameWindow(w,expected),"Shortcut crossed windows");chords.append(key);return true;};
+    s.scroll=[&](const QPointF &p,int amount,const QJsonObject &expected,bool pixels){require(p==QPointF(875,400)&&sameWindow(w,expected),"Scroll lost validated target");wheels.append({amount,pixels});return true;};
+    auto key=[&](unsigned code,QString letter,bool down,qint64 now,bool modified=false){NativeKey e;e.code=code;e.letter=letter;e.down=down;e.up=!down;e.modified=modified;return s.key(e,now,true,false);};
+    require(!key(3,"f",true,0)&&!key(3,"f",false,1),"Inactive mode captured typing");
+    auto arm=[&](qint64 now){s.setContext(w,body,now);};
+    arm(10);require(key(3,"f",true,20)&&emitted.last()=="f","Body F not captured");require(key(3,"f",false,21),"Owned keyup leaked");
+    require(s.execute("f",5,false,false,body,30)&&wheels.last()==qMakePair(5,false),"Released tap did not scroll once");
+    arm(40);s.tick(500,true,false);require(emitted.size()==1,"Released key repeated");
+    arm(510);key(3,"f",true,520);require(s.execute("f",5,false,false,body,530),"Held initial F failed");arm(540);
+    s.tick(701,true,false);require(emitted.last()=="f"&&s.execute("f",5,false,false,body,710)&&wheels.last()==qMakePair(300,true),"Held repeat did not scroll half a viewport");arm(720);
+    key(2,"d",true,730);require(s.execute("d",5,false,false,body,740)&&wheels.last().first==-5,"Overlapping D did not reverse");arm(750);key(2,"d",false,760);s.tick(761,true,false);
+    require(s.execute("f",5,false,false,body,770)&&wheels.last()==qMakePair(300,true),"Releasing D did not resume held F");arm(780);key(3,"f",false,790);s.cancel();
+    // A stale body poll must not eat the start of typing in a newly focused editor.
+    arm(800);key(3,"f",true,810);key(3,"f",false,811);key(2,"d",true,812);key(2,"d",false,813);key(4,"g",true,814);key(4,"g",false,815);
+    require(s.execute("f",5,true,false,editor,820)&&replayed.join("")=="fdg","Editor fallback lost or reordered typing");s.setContext({},{{"stop_hold",true}},830);
+    arm(900);key(7,"x",true,910);key(7,"x",false,911);key(14,"e",true,912);key(14,"e",false,913);
+    require(s.execute("x",5,false,false,body,920)&&chords.last().key=="w"&&chords.last().command,"X did not send Command-W");arm(930);
+    require(emitted.last()=="e"&&s.execute("e",5,false,false,body,940)&&chords.last().key=="tab"&&chords.last().control&&!chords.last().shift,"Queued E was lost after close");arm(950);
+    require(!key(13,"w",true,960,true)&&!key(13,"w",false,961,true),"Modified browser shortcut captured");
+    arm(1000);key(3,"f",true,1010);key(3,"f",false,1011);w["id"]="other";require(!s.execute("f",5,false,false,body,1020),"Action crossed windows");w["id"]="1";
+    arm(1100);require(!key(3,"f",true,1701)&&!key(3,"f",false,1702),"Expired lease captured key");
+    arm(1800);key(3,"f",true,1810);s.cancel();require(key(3,"f",false,1820),"Cancel leaked owned release");
+    arm(1900);NativeKey hint;hint.code=7;hint.letter="x";hint.down=true;require(!s.key(hint,1910,true,true),"Web mode stole hint letter");hint.down=false;hint.up=true;s.key(hint,1911,true,true);
+    arm(2000);key(3,"f",true,2010);key(3,"f",false,2011);require(!s.execute("f",5,false,true,{},2020),"Failed query executed command");
+    auto back=macWebShortcut(WebKeyAction::Back),prev=macWebShortcut(WebKeyAction::PrevTab),reopen=macWebShortcut(WebKeyAction::Reopen),reload=macWebShortcut(WebKeyAction::Reload);
+    require(back.key=="["&&back.command&&!back.alt,"Back mapped to tab navigation");require(prev.control&&prev.shift&&prev.key=="tab","Previous tab chord incorrect");require(reopen.command&&reopen.shift&&reopen.key=="t","Reopen chord incorrect");require(reload.command&&reload.key=="r","Reload chord incorrect");
+    require(supportedWebBrowser(w)&&!supportedWebBrowser({{"app","com.apple.Terminal"}}),"Browser identity missing or too broad");
+    puts("PASS: Mac web ownership, tap/hold/reversal/release, editor replay, queues, modifiers, leases, hints and window boundaries");return 0;
+}catch(const std::exception &e){fprintf(stderr,"FAIL: %s\n",e.what());return 1;}}

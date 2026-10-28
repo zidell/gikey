@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include "core.h"
+#include "web_navigation.h"
 #include <functional>
 #include <memory>
 class QWidget;
 struct NativeKey {
     unsigned code=0; // Primary modifier is normalized to 29(left) / 97(right).
-    bool down=false,up=false,repeat=false,otherHeld=false,escape=false,backspace=false,shift=false;
+    bool down=false,up=false,repeat=false,otherHeld=false,escape=false,backspace=false,shift=false,modified=false;
     QString letter;
 };
 class NativePlatform {
@@ -17,6 +18,9 @@ public:
     virtual void start()=0;
     virtual QJsonObject snapshot()=0;
     virtual bool actuate(const QPointF &point,int wheel,const QJsonObject &expected,bool newTab=false)=0;
+    virtual bool shortcut(const WebShortcut &,const QJsonObject &){return false;}
+    virtual bool replay(const QString &,const QJsonObject &){return false;}
+    virtual bool scrollPixels(const QPointF &,int,const QJsonObject &){return false;}
 };
 std::unique_ptr<NativePlatform> makeNativePlatform();
 void prepareNativeApplication();

@@ -14,7 +14,7 @@ class WebNavigator:public QObject {
     QElapsedTimer elapsed;
     QByteArray buffer;
     QJsonObject requestWindow,armedWindow,armedContext;
-    QString pendingKey,requestId;
+    QString pendingKey,requestId,lastContextState;
     quint64 sequence=0;
     bool ready=false,waiting=false,verifying=false;
     void poll();

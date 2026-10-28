@@ -2,6 +2,7 @@
 #import <Cocoa/Cocoa.h>
 #include "accessibility.h"
 #include "mac_ax.h"
+#include "web_navigation.h"
 #include <QElapsedTimer>
 #include <QHash>
 #include <QJsonArray>
@@ -68,6 +69,59 @@ struct Accessibility::Private {
         require(axBool(front.get(),kAXFrontmostAttribute,false),"활성 앱이 변경되었습니다");
         auto window=axFocusedWindow(pid);return axContentRoot(window.get());
     }
+    QJsonObject webContext(const QJsonObject &w){
+        if(!supportedWebBrowser(w))return {{"safe",false}};
+        auto window=currentRoot(w);auto client=rectFromJson(w["clientBox"]),frame=axBounds(window.get());
+        require(!frame.isEmpty()&&client.adjusted(-4,-4,4,4).contains(frame)&&frame.adjusted(-4,-4,4,4).contains(client),"웹 활성 창의 AX 좌표가 변경되었습니다");
+        CFRef<AXUIElementRef> app(AXUIElementCreateApplication(w["pid"].toInt()));AXUIElementSetMessagingTimeout(app.get(),.08f);
+        auto focus=axAttribute(app.get(),kAXFocusedUIElementAttribute);
+        if(!focus||CFGetTypeID(focus.get())!=AXUIElementGetTypeID())return {{"safe",false}};
+        auto node=CFRef<AXUIElementRef>((AXUIElementRef)CFRetain(focus.get()));
+        auto focusId=QString::number(CFHash(node.get()));
+        QVector<CFRef<AXUIElementRef>> chain;CFRef<AXUIElementRef> document;
+        bool reached=false,text=false,allowed=true;
+        for(int depth=0;node&&depth<40;++depth){
+            check();++visited;
+            if(axBool(node.get(),kAXHiddenAttribute,false))return {{"safe",false}};
+            auto role=axText(node.get(),kAXRoleAttribute);
+            text|=QStringList{"AXTextField","AXTextArea","AXComboBox","AXSearchField"}.contains(role)||axBool(node.get(),CFSTR("AXEditable"),false);
+            if(depth==0&&!QStringList{"AXWebArea","AXLink","AXStaticText","AXGroup","AXHeading","AXImage","AXButton","AXCheckBox","AXRadioButton","AXSlider","AXTab"}.contains(role))allowed=false;
+            if(QStringList{"AXMenu","AXMenuBar","AXMenuItem","AXToolbar","AXDialog","AXSheet"}.contains(role))allowed=false;
+            if(role=="AXWebArea"){if(document)return {{"safe",false}};document=node;}
+            chain.prepend(node);
+            if(CFEqual(node.get(),window.get())){reached=true;break;}
+            auto parent=axAttribute(node.get(),kAXParentAttribute);
+            if(!parent||CFGetTypeID(parent.get())!=AXUIElementGetTypeID())break;
+            node=CFRef<AXUIElementRef>((AXUIElementRef)CFRetain(parent.get()));
+        }
+        if(!reached||!CFEqual(window.get(),currentRoot(w).get()))return {{"safe",false}};
+        if(text)return {{"safe",false},{"textInput",true},{"focus",focusId}};
+        if(!allowed||!document)return {{"safe",false}};
+        auto urlValue=axAttribute(document.get(),kAXURLAttribute);QString url;
+        if(urlValue&&CFGetTypeID(urlValue.get())==CFURLGetTypeID())url=QString::fromCFString(CFURLGetString((CFURLRef)urlValue.get()));
+        else if(urlValue&&CFGetTypeID(urlValue.get())==CFStringGetTypeID())url=QString::fromCFString((CFStringRef)urlValue.get());
+        if(!webPageUrl(url))return {{"safe",false}};
+        auto clip=client;QRectF page;
+        for(auto &item:chain){check();auto r=axBounds(item.get());if(!r.isEmpty())clip=clipToViewport(r,clip);if(CFEqual(item.get(),document.get())){page=clip;break;}}
+        QPointF point;bool found=false;
+        for(auto candidate:{QPointF(page.right()-24,page.center().y()),QPointF(page.left()+24,page.center().y()),page.center()}){
+            check();if(!page.contains(candidate))continue;AXUIElementRef hit=nullptr;
+            if(AXUIElementCopyElementAtPosition(system.get(),candidate.x(),candidate.y(),&hit)!=kAXErrorSuccess||!hit)continue;
+            auto current=CFRef<AXUIElementRef>(hit);
+            for(int depth=0;current&&depth<30;++depth){
+                check();if(CFEqual(current.get(),document.get())){point=candidate;found=true;break;}
+                auto role=axText(current.get(),kAXRoleAttribute);
+                if(role=="AXScrollArea"||role=="AXScrollBar"||role=="AXWebArea")break;
+                auto parent=axAttribute(current.get(),kAXParentAttribute);if(!parent||CFGetTypeID(parent.get())!=AXUIElementGetTypeID())break;
+                current=CFRef<AXUIElementRef>((AXUIElementRef)CFRetain(parent.get()));
+            }
+            if(found)break;
+        }
+        if(!found)return {{"safe",false}};
+        QJsonObject result{{"safe",true},{"focus",focusId},{"document",QString::number(CFHash(document.get()))},{"viewport",rectToJson(page)},{"scrollPoint",QJsonArray{point.x(),point.y()}}};
+        if(!webContextSafe(result,client))return {{"safe",false}};
+        return result;
+    }
     QJsonObject collect(const QJsonObject &w){
         root=currentRoot(w);nodes.clear();auto box=axBounds(root.get());auto expected=rectFromJson(w["clientBox"]);
         require(!box.isEmpty()&&expected.adjusted(-4,-4,4,4).contains(box),"활성 창의 AX 좌표가 변경되었습니다");
@@ -131,4 +185,4 @@ struct Accessibility::Private {
 };
 Accessibility::Accessibility():d(std::make_unique<Private>()){}
 Accessibility::~Accessibility()=default;
-QJsonObject Accessibility::request(const QJsonObject &r){@autoreleasepool{try{d->timer.start();d->visited=0;d->budget=r["budget_ms"].toInt(1000);auto w=r["window"].toObject();if(r["operation"]=="web-context")return {{"safe",false}};if(r.contains("wanted"))return d->validate(w,Target::fromJson(r["wanted"].toObject()));return d->collect(w);}catch(const std::exception &e){return {{"error",QString::fromUtf8(e.what())}};}}}
+QJsonObject Accessibility::request(const QJsonObject &r){@autoreleasepool{try{d->timer.start();d->visited=0;d->budget=r["budget_ms"].toInt(1000);auto w=r["window"].toObject();if(r["operation"]=="web-context")return d->webContext(w);if(r.contains("wanted"))return d->validate(w,Target::fromJson(r["wanted"].toObject()));return d->collect(w);}catch(const std::exception &e){return {{"error",QString::fromUtf8(e.what())}};}}}

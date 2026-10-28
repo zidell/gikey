@@ -38,6 +38,7 @@ class MacPlatform:public NativePlatform {
         k.shift=raw==56||raw==60;
         if(raw==54||raw==55||k.shift){for(CGKeyCode key=0;key<128;++key)if(key!=raw&&CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState,key)){k.otherHeld=true;break;}}
         k.escape=raw==53;k.backspace=raw==51;k.letter=physicalLetter(raw);
+        k.modified=CGEventGetFlags(event)&(kCGEventFlagMaskCommand|kCGEventFlagMaskControl|kCGEventFlagMaskAlternate|kCGEventFlagMaskShift);
         try{if(self->onKey&&self->onKey(k))return nullptr;}catch(...){if(self->onActivity)self->onActivity();}
         return event;
     }
@@ -69,7 +70,7 @@ public:
             if(list)for(CFIndex i=0;i<CFArrayGetCount(list.get());++i){auto info=(CFDictionaryRef)CFArrayGetValueAtIndex(list.get(),i);int owner=0,layer=0;CFNumberGetValue((CFNumberRef)CFDictionaryGetValue(info,kCGWindowOwnerPID),kCFNumberIntType,&owner);CFNumberGetValue((CFNumberRef)CFDictionaryGetValue(info,kCGWindowLayer),kCFNumberIntType,&layer);if(owner!=pid||layer!=0)continue;CGRect bounds{};if(!CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)CFDictionaryGetValue(info,kCGWindowBounds),&bounds)||bounds.size.width<=0||bounds.size.height<=0)continue;
                 CFNumberGetValue((CFNumberRef)CFDictionaryGetValue(info,kCGWindowNumber),kCFNumberIntType,&id);frame={bounds.origin.x,bounds.origin.y,bounds.size.width,bounds.size.height};break;}
             if(!id)return {};
-            return {{"id",QString::number(id)},{"pid",int(pid)},{"title",title},{"box",rectToJson(frame)},{"clientBox",rectToJson(frame)},{"popup",false},{"locked",false}};
+            return {{"id",QString::number(id)},{"pid",int(pid)},{"app",QString::fromNSString(front.bundleIdentifier?:@"")},{"title",title},{"box",rectToJson(frame)},{"clientBox",rectToJson(frame)},{"popup",false},{"locked",false}};
         }
     }
     bool actuate(const QPointF &point,int wheel,const QJsonObject &expected,bool newTab) override {
@@ -85,6 +86,42 @@ public:
         CFRef<CGEventRef> down(CGEventCreateMouseEvent(source.get(),kCGEventLeftMouseDown,p,kCGMouseButtonLeft));CFRef<CGEventRef> up(CGEventCreateMouseEvent(source.get(),kCGEventLeftMouseUp,p,kCGMouseButtonLeft));if(!down||!up)return false;
         CGEventSetFlags(down.get(),newTab?(kCGEventFlagMaskCommand|kCGEventFlagMaskShift):0);CGEventSetFlags(up.get(),newTab?(kCGEventFlagMaskCommand|kCGEventFlagMaskShift):0);
         return post(move.get())&&post(down.get())&&post(up.get());
+    }
+    bool plainWindow(const QJsonObject &expected){
+        if(!sameWindow(expected,snapshot()))return false;
+        for(CGKeyCode key:{54,55,56,60,58,61,59,62})if(CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState,key))return false;
+        return true;
+    }
+    bool shortcut(const WebShortcut &chord,const QJsonObject &expected) override {
+        if(chord.key.isEmpty()||!plainWindow(expected))return false;
+        CGKeyCode code=chord.key=="tab"?48:chord.key=="["?33:chord.key=="t"?17:chord.key=="r"?15:13;
+        CGEventFlags flags=(chord.control?kCGEventFlagMaskControl:0)|(chord.shift?kCGEventFlagMaskShift:0)|(chord.alt?kCGEventFlagMaskAlternate:0)|(chord.command?kCGEventFlagMaskCommand:0);
+        CFRef<CGEventSourceRef> source(CGEventSourceCreate(kCGEventSourceStatePrivate));
+        for(bool down:{true,false}){CFRef<CGEventRef> event(CGEventCreateKeyboardEvent(source.get(),code,down));if(!event)return false;CGEventSetFlags(event.get(),flags);CGEventSetIntegerValueField(event.get(),kCGEventSourceUserData,marker);CGEventPost(kCGSessionEventTap,event.get());}
+        // A modifier-bearing key-up still leaves Quartz's synthetic flags set.
+        // Release them explicitly so the next plain web key stays unmodified.
+        CFRef<CGEventRef> clear(CGEventCreate(source.get()));if(!clear)return false;
+        CGEventSetType(clear.get(),kCGEventFlagsChanged);CGEventSetFlags(clear.get(),0);CGEventSetIntegerValueField(clear.get(),kCGEventSourceUserData,marker);CGEventPost(kCGSessionEventTap,clear.get());
+        return true;
+    }
+    bool replay(const QString &text,const QJsonObject &expected) override {
+        if(!plainWindow(expected))return false;
+        CFRef<CGEventSourceRef> source(CGEventSourceCreate(kCGEventSourceStatePrivate));
+        for(auto ch:text){CGKeyCode code=128;for(CGKeyCode k=0;k<50;++k)if(physicalLetter(k)==QString(ch)){code=k;break;}if(code==128)return false;
+            for(bool down:{true,false}){CFRef<CGEventRef> event(CGEventCreateKeyboardEvent(source.get(),code,down));if(!event)return false;CGEventSetFlags(event.get(),0);CGEventSetIntegerValueField(event.get(),kCGEventSourceUserData,marker);CGEventPost(kCGSessionEventTap,event.get());}
+        }
+        return true;
+    }
+    bool scrollPixels(const QPointF &point,int pixels,const QJsonObject &expected) override {
+        if(!plainWindow(expected)||!rectFromJson(expected["clientBox"]).contains(point))return false;
+        CFRef<AXUIElementRef> system(AXUIElementCreateSystemWide());AXUIElementSetMessagingTimeout(system.get(),.08f);AXUIElementRef hit=nullptr;
+        if(AXUIElementCopyElementAtPosition(system.get(),point.x(),point.y(),&hit)!=kAXErrorSuccess||!hit)return false;
+        CFRef<AXUIElementRef> owned(hit);pid_t pid=0;if(AXUIElementGetPid(hit,&pid)!=kAXErrorSuccess||pid!=expected["pid"].toInt())return false;
+        CFRef<CGEventSourceRef> source(CGEventSourceCreate(kCGEventSourceStatePrivate));CGPoint p{point.x(),point.y()};
+        CFRef<CGEventRef> move(CGEventCreateMouseEvent(source.get(),kCGEventMouseMoved,p,kCGMouseButtonLeft));CFRef<CGEventRef> wheel(CGEventCreateScrollWheelEvent(source.get(),kCGScrollEventUnitPixel,1,-pixels));
+        if(!move||!wheel)return false;CGEventSetLocation(wheel.get(),p);
+        for(auto event:{move.get(),wheel.get()}){CGEventSetIntegerValueField(event,kCGEventSourceUserData,marker);CGEventPost(kCGSessionEventTap,event);}
+        return true;
     }
 };
 }
