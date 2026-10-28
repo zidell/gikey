@@ -15,8 +15,8 @@ steps = 3
 
 [appearance]
 font_size = 10 # 이전 12에서 두 단계 축소 (pt)
-padding_x = 1
-padding_y = 1
+padding_x = 2
+padding_y = 2
 matched_opacity = 0.3
 scroll_border_width = 2
 click_color = "#ffdf64"
