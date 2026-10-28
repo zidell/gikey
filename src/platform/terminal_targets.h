@@ -7,7 +7,7 @@
 // when its toolkit cannot export accessibility. Never infer buttons from text.
 inline std::optional<Target> terminalViewport(const QJsonObject &window){
     auto app=window["app"].toString().toLower();
-    if(app!="com.mitchellh.ghostty"&&app!="ghostty")return {};
+    if(app!="com.mitchellh.ghostty"&&app!="ghostty"&&app!="org.gikey.ghostty")return {};
     auto frame=rectFromJson(window["box"]),client=rectFromJson(window["clientBox"]);
     if(window["pid"].toInt()<=0||window["id"].toString().isEmpty()||window["popup"].toBool()||frame.isEmpty()||client.isEmpty())return {};
     for(double value:{frame.x(),frame.y(),frame.width(),frame.height(),client.x(),client.y(),client.width(),client.height()})if(!std::isfinite(value))return {};

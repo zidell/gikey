@@ -3,6 +3,7 @@
 #include "logging.h"
 #include "platform/coordinates.h"
 #include "platform/terminal_targets.h"
+#include "platform/terminal_capture.h"
 #include "platform/decoration_targets.h"
 #include "platform/web_navigation.h"
 #include <QCoreApplication>
@@ -38,6 +39,7 @@ static Ref<AtspiAccessible> child(AtspiAccessible *n,int i){return owned(checked
 static bool isEnabled(AtspiStateSet *s){return state(s,ATSPI_STATE_ENABLED)||state(s,ATSPI_STATE_SENSITIVE);}
 static bool isVisible(AtspiStateSet *s){return state(s,ATSPI_STATE_SHOWING)&&state(s,ATSPI_STATE_VISIBLE)&&!state(s,ATSPI_STATE_DEFUNCT);}
 struct Accessibility::Private {
+    TerminalPaneSnapshot terminalPanes;
     Ref<AtspiAccessible> desktop,root,webDocument;
     QRectF webViewport;
     QTransform webTransform;
@@ -320,8 +322,17 @@ QJsonObject Accessibility::request(const QJsonObject &request){
         if(request.contains("wanted")){
             auto target=Target::fromJson(request["wanted"].toObject());
             if(target.id.startsWith("native-decoration:")){require(matchesDecorationTarget(w,target),"제목 표시줄 버튼이 변경되었습니다");return {{"valid",true},{"query_ms",d->timer.elapsed()}};}
+            if(target.id.startsWith("native-terminal-pane:")){
+                bool valid=validateTerminalPane(w,target,d->budget-int(d->timer.elapsed()),d->terminalPanes);
+                require(valid,"터미널 패널이 변경되었거나 확인할 수 없습니다");return {{"valid",true},{"query_ms",d->timer.elapsed()},{"source","terminal-pane-frames"}};
+            }
             if(target.id.startsWith("native-terminal:")){require(matchesTerminalViewport(w,target),"터미널 영역이 변경되었습니다");return {{"valid",true},{"query_ms",d->timer.elapsed()},{"source","native-terminal-viewport"}};}
             return d->validate(w,target);
+        }
+        if(terminalViewport(w)){
+            auto panes=captureTerminalPanes(w,d->budget-int(d->timer.elapsed()),d->terminalPanes);
+            if(!panes.isEmpty()){QJsonArray targets;for(auto &pane:panes)targets.append(pane.json());targets.append(terminalViewport(w)->json());
+                return withDecorationTargets({{"targets",targets},{"source","terminal-pane-frames"},{"query_ms",d->timer.elapsed()}},w);}
         }
         if(request["operation"]=="browser-controls"){auto browser=withDecorationTargets(d->collect(w,false,true),w);browser["stage"]="browser";return browser;}
         if(request["page_priority"].toBool()){

@@ -141,7 +141,7 @@ void App::perform(const Target &t){
         if(scrollDirection){auto p=t.box.center();require(backend->act(p,scrollDirection*cfg.steps),"스크롤 대상 또는 창이 변경되었습니다");}
         logEvent("scroll.mode",{{"request_id",currentRequestId},{"target_id",t.id},{"direction",scrollDirection}});draw();
     }else{
-        for(auto &o:overlays)o->clear();auto p=t.box.center();require(backend->act(p,0,newTab),"클릭 대상 또는 창이 변경되었습니다");logEvent("action.click_sent",{{"request_id",currentRequestId},{"target_id",t.id}});targets.clear();prefix.clear();newTab=false;report("클릭 완료 · "+cfg.triggerLabel+" 두 번 탭");
+        for(auto &o:overlays)o->clear();auto p=t.box.center();require(backend->act(p,0,t.role=="terminal pane frame"?false:newTab),"클릭 대상 또는 창이 변경되었습니다");logEvent("action.click_sent",{{"request_id",currentRequestId},{"target_id",t.id}});targets.clear();prefix.clear();newTab=false;report("클릭 완료 · "+cfg.triggerLabel+" 두 번 탭");
     }
 }
 
