@@ -23,6 +23,7 @@ done
 if command -v systemd-run >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
     exec systemd-run --user --collect --quiet \
         --unit="gikey-runtime-$(date +%s)-$$" \
+        --working-directory="$project_dir" \
         --property=Restart=on-failure --property=RestartSec=2 \
         "$gikey_build_dir/gikey" --replace "$@"
 fi

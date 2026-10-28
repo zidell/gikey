@@ -36,8 +36,13 @@ void Overlay::paintEvent(QPaintEvent *){
     QVector<QRectF> labels;
     for(auto &t:targets){
         if(!t.code.startsWith(prefix)||!QRectF(screen->geometry()).intersects(t.box))continue;
-        QString text=t.code.toUpper();auto inkBounds=fm.tightBoundingRect(text);
-        double tw=inkBounds.width()+2*cfg.paddingX+2,th=inkBounds.height()+2*cfg.paddingY+2;
+        QString text=t.code.toUpper();
+        // Position ink, not fixed-width font cells: side bearings otherwise
+        // leave large gaps even with zero configured padding.
+        QVector<QRect> glyphs;double inkWidth=0;QRect inkBounds;
+        for(auto ch:text){auto bounds=fm.tightBoundingRect(QString(ch));glyphs.append(bounds);inkBounds=inkBounds.united(bounds);inkWidth+=bounds.width();}
+        inkWidth+=std::max(0,int(text.size())-1); // One pixel between visible glyphs.
+        double tw=inkWidth+2*cfg.paddingX+2,th=inkBounds.height()+2*cfg.paddingY+2;
         auto r=t.box.translated(offset);bool scroll=t.kind=="scroll";
         // Anchors are the target's upper-left and the scroll region's upper-right.
         double x=scroll?r.right()-tw-3:r.left(),y=r.top();
@@ -48,8 +53,8 @@ void Overlay::paintEvent(QPaintEvent *){
         if(overlaps(label)){for(int n=1;n<=3;++n){auto next=label.translated(scroll?-n*(tw+2):n*(tw+2),0);if(r.contains(next)&&!overlaps(next)){label=next;break;}}}
         labels.append(label);QColor color=scroll?cfg.scrollColor:cfg.clickColor;
         p.setBrush(color);p.setPen(QPen(QColor("#202020"),1));p.drawRoundedRect(label,3,3);
-        double baseline=label.y()+cfg.paddingY+1-inkBounds.top(),cursor=label.x()+cfg.paddingX+1-inkBounds.left();
-        for(int i=0;i<text.size();++i){QColor ink("#101010");if(i<prefix.size())ink.setAlphaF(cfg.matchedOpacity);p.setPen(ink);p.drawText(QPointF(cursor,baseline),QString(text[i]));cursor+=fm.horizontalAdvance(text[i]);}
+        double baseline=label.y()+cfg.paddingY+1-inkBounds.top(),cursor=label.x()+cfg.paddingX+1;
+        for(int i=0;i<text.size();++i){QColor ink("#101010");if(i<prefix.size())ink.setAlphaF(cfg.matchedOpacity);p.setPen(ink);p.drawText(QPointF(cursor-glyphs[i].left(),baseline),QString(text[i]));cursor+=glyphs[i].width()+1;}
     }
     if(!status.isEmpty()){
         // A small static mode indicator; it does not receive keyboard focus.
