@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "overlay.h"
+#include "hint_layout.h"
 #include <QPainter>
 #include <QPainterPath>
 #include <algorithm>
@@ -9,6 +10,13 @@
 #else
 #include "platform/native.h"
 #endif
+struct Overlay::LabelLayout {
+    struct Label {int target;QString text;QRectF ink;QVector<QPainterPath> glyphs;};
+    QVector<Label> labels;
+    QVector<HintLabelGroup> groups;
+    QRect screen;
+    QSize size;
+};
 Overlay::Overlay(QScreen *screen,const Config &config,bool preview):screen(screen),cfg(config),demo(preview){
     setWindowTitle("Gikey");
     setWindowFlags(Qt::FramelessWindowHint|Qt::Tool|Qt::WindowStaysOnTopHint|Qt::WindowDoesNotAcceptFocus|Qt::WindowTransparentForInput);
@@ -28,41 +36,53 @@ Overlay::Overlay(QScreen *screen,const Config &config,bool preview):screen(scree
     if(!preview)configureNativeOverlay(this);
 #endif
 }
-void Overlay::display(const QVector<Target> &items,const QString &p,const QString &s,const std::optional<Target> &chosen,bool modified){newTab=modified;targets=items;prefix=p;status=s;selected=chosen;update();}
-void Overlay::clear(){newTab=false;targets.clear();prefix.clear();status.clear();selected.reset();update();}
+Overlay::~Overlay()=default;
+void Overlay::display(const QVector<Target> &items,const QString &p,const QString &s,const std::optional<Target> &chosen,bool modified){
+    if(items.size()!=targets.size())layoutDirty=true;
+    else for(int i=0;i<items.size();++i)if(items[i].id!=targets[i].id||items[i].box!=targets[i].box||items[i].code!=targets[i].code||items[i].kind!=targets[i].kind||items[i].role!=targets[i].role){layoutDirty=true;break;}
+    newTab=modified;targets=items;prefix=p;status=s;selected=chosen;update();
+}
+void Overlay::clear(){newTab=false;targets.clear();layoutDirty=true;prefix.clear();status.clear();selected.reset();update();}
+void Overlay::rebuildLabels(){
+    layout=std::make_unique<LabelLayout>();layout->screen=screen->geometry();layout->size=size();
+    auto origin=layout->screen.topLeft();QPointF offset(-origin.x(),-origin.y());
+    QFont font("sans-serif",cfg.fontSize,QFont::Bold);QVector<QRectF> desired,boxes;
+    for(int i=0;i<targets.size();++i){
+        auto &t=targets[i];if(!QRectF(layout->screen).intersects(t.box))continue;
+        LabelLayout::Label label;label.target=i;label.text=t.code.toUpper();double inkWidth=0;
+        for(auto ch:label.text){QPainterPath glyph;glyph.addText(0,0,font,QString(ch));auto bounds=glyph.boundingRect();label.glyphs.append(glyph);label.ink=label.ink.united(bounds);inkWidth+=bounds.width();}
+        inkWidth+=std::max(0,int(label.text.size())-1)*.75;
+        double tw=inkWidth+2*cfg.paddingX,th=label.ink.height()+2*cfg.paddingY;
+        auto r=t.box.translated(offset);bool scroll=t.kind=="scroll";
+        bool compact=!scroll&&(t.role=="title bar button"||(r.width()<=40&&r.height()<=40));
+        double x=scroll?r.right()-tw-3:r.left(),y=r.top();
+        if(compact){x=r.center().x()-tw/2;y=r.top()-th/2;}
+        desired.append({std::clamp(x,0.,std::max(0.,width()-tw)),std::clamp(y,0.,std::max(0.,height()-th)),tw,th});
+        boxes.append(r);layout->labels.append(std::move(label));
+    }
+    layout->groups=groupHintLabels(desired,boxes,rect());layoutDirty=false;
+}
 void Overlay::paintEvent(QPaintEvent *){
     QPainter p(this);p.setRenderHint(QPainter::Antialiasing);if(demo)p.fillRect(rect(),QColor("#20252d"));
     auto origin=screen->geometry().topLeft();QPointF offset(-origin.x(),-origin.y());
     p.setFont(QFont("sans-serif",cfg.fontSize,QFont::Bold));auto fm=p.fontMetrics();
     auto outline=[&](const Target &t){p.setBrush(Qt::NoBrush);p.setPen(QPen(cfg.scrollColor,cfg.borderWidth));p.drawRect(t.box.translated(offset).adjusted(1,1,-1,-1));};
     for(auto &t:targets)if(t.kind=="scroll"&&t.code.startsWith(prefix))outline(t);if(selected)outline(*selected);
-    QVector<QRectF> labels;
-    for(auto &t:targets){
-        if(!t.code.startsWith(prefix)||!QRectF(screen->geometry()).intersects(t.box))continue;
-        QString text=t.code.toUpper();
-        // Pack actual glyph outlines; integer font bounds include raster margins
-        // that otherwise widen the apparent gap between every pair of letters.
-        constexpr double glyphGap=.75;
-        QVector<QPainterPath> glyphs;double inkWidth=0;QRectF inkBounds;
-        for(auto ch:text){QPainterPath glyph;glyph.addText(0,0,p.font(),QString(ch));auto bounds=glyph.boundingRect();glyphs.append(glyph);inkBounds=inkBounds.united(bounds);inkWidth+=bounds.width();}
-        inkWidth+=std::max(0,int(text.size())-1)*glyphGap;
-        double tw=inkWidth+2*cfg.paddingX,th=inkBounds.height()+2*cfg.paddingY;
-        auto r=t.box.translated(offset);bool scroll=t.kind=="scroll";
-        // Anchors are the target's upper-left and the scroll region's upper-right.
-        bool compact=!scroll&&(t.role=="title bar button"||(r.width()<=40&&r.height()<=40));
-        double x=scroll?r.right()-tw-3:r.left(),y=r.top();
-        // Small controls keep their icon visible below the label: center the
-        // hint on the control's top edge, half above and half inside it.
-        if(compact){x=r.center().x()-tw/2;y=r.top()-th/2;}
-        QRectF label(std::clamp(x,0.,std::max(0.,width()-tw)),std::clamp(y,0.,std::max(0.,height()-th)),tw,th);
-        // Never drift far from the target to resolve collisions. Test adjacent
-        // positions inside its top edge, otherwise preserve the requested anchor.
-        auto overlaps=[&](const QRectF &box){return std::any_of(labels.cbegin(),labels.cend(),[&](auto &b){return box.adjusted(-1,-1,1,1).intersects(b);});};
-        if(!compact&&overlaps(label)){for(int n=1;n<=3;++n){auto next=label.translated(scroll?-n*(tw+2):n*(tw+2),0);if(r.contains(next)&&!overlaps(next)){label=next;break;}}}
-        labels.append(label);QColor color=scroll?cfg.scrollColor:(newTab?QColor("#ff9b40"):cfg.clickColor);
-        p.setBrush(color);p.setPen(QPen(QColor("#202020"),1));p.drawRoundedRect(label,3,3);
-        double baseline=label.y()+cfg.paddingY-inkBounds.top(),cursor=label.x()+cfg.paddingX;
-        for(int i=0;i<text.size();++i){QColor ink("#101010");if(i<prefix.size())ink.setAlphaF(cfg.matchedOpacity);auto bounds=glyphs[i].boundingRect();p.fillPath(glyphs[i].translated(cursor-bounds.left(),baseline),ink);cursor+=bounds.width()+glyphGap;}
+    if(layoutDirty||!layout||layout->screen!=screen->geometry()||layout->size!=size())rebuildLabels();
+    for(auto &group:layout->groups){
+        auto visible=[&](int member){return targets[layout->labels[member].target].code.startsWith(prefix);};
+        if(std::none_of(group.members.cbegin(),group.members.cend(),visible))continue;
+        bool shared=group.members.size()>1;
+        if(shared){
+            p.setPen(QPen(QColor("#202020"),1));p.setBrush(QColor("#202020"));p.drawRoundedRect(group.box.adjusted(-2,-2,2,2),4,4);
+        }
+        for(int n=0;n<group.members.size();++n){auto index=group.members[n];if(!visible(index))continue;
+            auto &item=layout->labels[index];auto &t=targets[item.target];auto label=group.cells[n];
+            QColor color=t.kind=="scroll"?cfg.scrollColor:(newTab?QColor("#ff9b40"):cfg.clickColor);
+            p.setBrush(color);p.setPen(QPen(QColor("#202020"),shared?0:1));p.drawRoundedRect(label,3,3);
+            double baseline=label.y()+cfg.paddingY-item.ink.top(),cursor=label.x()+cfg.paddingX;
+            for(int i=0;i<item.text.size();++i){QColor ink("#101010");if(i<prefix.size())ink.setAlphaF(cfg.matchedOpacity);auto bounds=item.glyphs[i].boundingRect();p.fillPath(item.glyphs[i].translated(cursor-bounds.left(),baseline),ink);cursor+=bounds.width()+.75;}
+        }
     }
     if(!status.isEmpty()){
         // A small static mode indicator; it does not receive keyboard focus.
