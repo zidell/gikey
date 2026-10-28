@@ -4,6 +4,7 @@
 #include <QCoreApplication>
 #include <cstdio>
 #include "../native/kwin/held_scroll.h"
+#include "../native/kwin/smooth_scroll.h"
 int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     require(webKeyAction("f")==WebKeyAction::Down&&webKeyAction("d")==WebKeyAction::Up,"Default D/F web scroll bindings incorrect");
     require(webKeyAction("x")==WebKeyAction::Close&&webKeyAction("q")==WebKeyAction::Back,"Close/back bindings incorrect");
@@ -33,7 +34,11 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     require(webKeyAction("u","k","j","c","b","a","s","r","u")==WebKeyAction::Reload,"Custom reload key ignored");
     queued.append("r");require(queued.takeText(false).isEmpty()&&queued.takeCommand()=="r","Reload key leaked to the page");
     HeldScroll held;held.press(36,100);require(!held.due(279)&&held.due(280),"Hold delay incorrect");held.repeated(280);require(!held.due(324)&&held.due(325),"Held scroll not repeating");held.release(36);require(!held.due(1000),"Scroll continued after release");held.press(37,1100);held.reset();require(!held.due(1500),"Cancelled hold continued");
-    HeldScroll pageRepeat;pageRepeat.press(33,0);pageRepeat.repeated(180,180);require(!pageRepeat.due(359)&&pageRepeat.due(360),"Half-page repeat cadence ignored");pageRepeat.press(32,200);require(pageRepeat.code==32&&pageRepeat.due(245),"Half-page cadence delayed direction reversal");pageRepeat.release(32,250);require(pageRepeat.code==33&&pageRepeat.due(250),"Half-page cadence delayed resuming a held key");
+    SmoothScroll motion;motion.confirm(1,600,0);require(motion.frame(1,16)==19&&motion.frame(1,32)==19,"Smooth frame deltas incorrect");
+    require(motion.frame(1,48)==19&&motion.frame(1,64)==19,"Subpixel remainder changed frame speed");
+    require(motion.frame(1,200)<=39,"Slow frame accumulated a page jump");require(motion.frame(1,201)==0,"Stale validation continued scrolling");
+    motion.confirm(1,600,500);require(motion.frame(1,500)==0&&motion.frame(1,516)==19,"Fresh validation replayed stale frame backlog");
+    require(motion.frame(-1,520)==0,"Old direction survived reversal");motion.confirm(-1,600,530);require(motion.frame(-1,546)==-19,"New direction did not start smoothly");require(motion.frame(0,550)==0&&motion.frame(-1,566)==0,"Released motion continued");
     HeldScroll directions;directions.press(33,0);directions.press(32,200);require(directions.code==32&&directions.next==245,"Opposite direction restarted the full hold delay");
     directions.release(32,250);require(directions.code==33&&directions.due(250),"Releasing newest key did not resume still-held opposite key");
     directions.press(32,260);directions.release(33,270);require(directions.code==32,"Releasing older key stopped the current direction");directions.release(32,280);require(!directions.code&&!directions.due(1000),"Scroll continued after both keys released");

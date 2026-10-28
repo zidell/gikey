@@ -21,6 +21,7 @@ public:
     virtual bool shortcut(const WebShortcut &,const QJsonObject &){return false;}
     virtual bool replay(const QString &,const QJsonObject &){return false;}
     virtual bool scrollPixels(const QPointF &,int,const QJsonObject &){return false;}
+    virtual bool keyIsDown(unsigned){return false;}
 };
 std::unique_ptr<NativePlatform> makeNativePlatform();
 void prepareNativeApplication();

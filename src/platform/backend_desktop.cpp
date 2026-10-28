@@ -17,6 +17,9 @@ struct Backend::Private {
         // Do not perform accessibility IPC or drawing inside a native input hook.
         session.emitEvent=[owner](QString type,QString key){QMetaObject::invokeMethod(owner,[owner,type,key]{Q_EMIT owner->inputEvent(type,key);},Qt::QueuedConnection);};
         web.window=session.window;
+#ifdef Q_OS_MACOS
+        web.keyIsDown=[this](unsigned code){return platform->keyIsDown(code);};
+#endif
         web.emitKey=[this](QString key){session.emitEvent("web-key",key);};
         web.shortcut=[this](const WebShortcut &key,const QJsonObject &w){return platform->shortcut(key,w);};
         web.replay=[this](const QString &text,const QJsonObject &w){return platform->replay(text,w);};
@@ -28,7 +31,7 @@ struct Backend::Private {
             };
             platform->onActivity=[this]{web.cancel();session.cancel("pointer-activity");};
             platform->start();
-            QObject::connect(&monitor,&QTimer::timeout,owner,[this]{if(lease.elapsed()>2000){web.cancel();session.cancel("lease");}else {try{session.valid();session.repeatScroll(clock.elapsed());web.tick(clock.elapsed(),true,session.state()!=0);}catch(...){web.cancel();session.cancel("window-query-failed");}}});monitor.start(40);
+            QObject::connect(&monitor,&QTimer::timeout,owner,[this]{if(lease.elapsed()>2000){web.cancel();session.cancel("lease");}else {try{session.valid();session.repeatScroll(clock.elapsed());web.tick(clock.elapsed(),true,session.state()!=0);}catch(...){web.cancel();session.cancel("window-query-failed");}}});monitor.setTimerType(Qt::PreciseTimer);monitor.start(16);
         }
     }
 };

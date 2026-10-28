@@ -2,6 +2,7 @@
 #pragma once
 #include "native.h"
 #include "../../native/kwin/held_scroll.h"
+#include "../../native/kwin/smooth_scroll.h"
 #include <QHash>
 #include <QSet>
 
@@ -13,6 +14,8 @@ class WebInputSession {
     PendingWebCommand pending;
     WebInputQueue queued;
     HeldScroll held;
+    SmoothScroll motion;
+    QJsonObject motionContext;
     QHash<unsigned,QString> letters;
     QSet<unsigned> pressed,owned;
     qint64 lease=-1,pendingAt=0;
@@ -25,9 +28,11 @@ class WebInputSession {
     bool fresh(qint64 now) const;
     void begin(const QString &key,qint64 now,bool physical=true);
     void flush(bool all);
+    void reconcile(qint64 now,unsigned current=0);
 public:
     explicit WebInputSession(const Config &config):cfg(config){}
     std::function<QJsonObject()> window;
+    std::function<bool(unsigned)> keyIsDown;
     std::function<void(QString)> emitKey;
     std::function<bool(const WebShortcut &,const QJsonObject &)> shortcut;
     std::function<bool(const QString &,const QJsonObject &)> replay;

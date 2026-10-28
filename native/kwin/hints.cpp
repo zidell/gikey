@@ -22,6 +22,7 @@
 #include "tap_detector.h"
 #include "hint_shift.h"
 #include "held_scroll.h"
+#include "smooth_scroll.h"
 #include "../../src/platform/web_navigation.h"
 using namespace KWin;
 class GikeyInputAdapter : public QObject, public InputEventFilter {
@@ -31,6 +32,8 @@ class GikeyInputAdapter : public QObject, public InputEventFilter {
     TapDetector taps;
     HintShift hintShift;
     HeldScroll webRepeat,scrollRepeat;
+    SmoothScroll webMotion;
+    QJsonObject motionContext;
     QString webHoldExpected,scrollUp="d",scrollDown="f",webUp="d",webDown="f",webClose="x",webBack="q",webPrevTab="w",webNextTab="e",webReopen="t",webReload="r";
     bool webActionInFlight=false;
     QString webExpected,queuedExpected;
@@ -80,7 +83,7 @@ class GikeyInputAdapter : public QObject, public InputEventFilter {
             {"clientBox",QJsonArray{c.x(),c.y(),c.width(),c.height()}},{"decorationTargets",decorationTargets(w)},{"popup",popup},{"menu",w!=workspace()->activeWindow()}};
     }
     QString identity() const {auto w=window();w.remove("title");return QString::fromUtf8(QJsonDocument(w).toJson(QJsonDocument::Compact));}
-    void clearWeb(bool stopHold=true){webLease.invalidate();webContext={};webExpected.clear();pendingCommand.clear();webActionInFlight=false;if(stopHold){webRepeat.reset();webHoldExpected.clear();queuedWebKeys.clear();queuedExpected.clear();}}
+    void clearWeb(bool stopHold=true){webMotion.reset();motionContext={};webLease.invalidate();webContext={};webExpected.clear();pendingCommand.clear();webActionInFlight=false;if(stopHold){webRepeat.reset();webHoldExpected.clear();queuedWebKeys.clear();queuedExpected.clear();}}
     void cancel(QString reason=""){clearWeb();scrollRepeat.reset();hintShift.reset();if(mode){diagnostic("input.cancel",{{"reason",reason},{"previous_mode",mode}});mode=0;events=QJsonArray{QJsonObject{{"type","cancel"}}};Q_EMIT Event("cancel",reason);}expected.clear();taps.reset();}
     void shortcutKeys(WebKeyAction action){
         auto shortcut=linuxWebShortcut(action);if(shortcut.key.isEmpty())return;
@@ -118,11 +121,22 @@ public:
         auto t=new QTimer(this);connect(t,&QTimer::timeout,this,[this]{
             if(mode&&(!live()||expected!=identity()))cancel(live()?"window-changed":"lease");
             if(webRepeat.code&&(!live()||mode||webHoldExpected!=identity()||!input()->keyboard()->pressedKeys().contains(webRepeat.code)))clearWeb();
+            bool plain=webUnmodified(input()->keyboard()->pressedKeys(),swallowed);
+            if(!webLease.isValid()||webLease.elapsed()>=600||!plain)webMotion.reset();
+            int direction=webRepeat.code?(letter(webRepeat.code)==webDown?1:-1):0;
+            if(auto pixels=webMotion.frame(direction,clock.elapsed())){
+                auto coordinates=motionContext["scrollPoint"].toArray();QPointF point(coordinates[0].toDouble(),coordinates[1].toDouble());auto target=currentWindow();
+                if(!target||!target->clientGeometry().contains(point)){clearWeb();return;}
+                injecting=true;input()->pointer()->processMotionAbsolute(point,now());input()->pointer()->processFrame();
+                if(input()->pointer()->focus()==target){input()->pointer()->processAxis(PointerAxis::Vertical,pixels/4.8,qRound(pixels*120.0/48.0),PointerAxisSource::Wheel,false,now());input()->pointer()->processFrame();}
+                else clearWeb();
+                injecting=false;
+            }
             if(webRepeat.due(clock.elapsed())&&!webActionInFlight&&pendingCommand.key.isEmpty()&&webLease.isValid()&&webLease.elapsed()<600&&webExpected==identity()){
-                pendingCommand.begin(letter(webRepeat.code),true,false);webLease.restart();webRepeat.repeated(clock.elapsed(),180);event("web-key",pendingCommand.key);
+                pendingCommand.begin(letter(webRepeat.code),true,false);webRepeat.repeated(clock.elapsed(),SmoothScroll::validationInterval);event("web-key",pendingCommand.key);
             }
             if(mode==3&&scrollRepeat.due(clock.elapsed())){scrollRepeat.repeated(clock.elapsed());event("key",letter(scrollRepeat.code));}
-        });t->start(20);
+        });t->setTimerType(Qt::PreciseTimer);t->start(16);
     }
     ~GikeyInputAdapter() override {QDBusConnection::sessionBus().unregisterObject("/Gikey");}
     bool keyboardKey(KeyboardKeyEvent *e) override {
@@ -139,6 +153,7 @@ public:
         }
         if(up){
             scrollRepeat.release(scan,clock.elapsed());webRepeat.release(scan,clock.elapsed());
+            if(!webRepeat.code)webMotion.reset();
             if(!webRepeat.code)webHoldExpected.clear();
             // Releasing a scroll key stops repetition, not ownership of the web
             // context. A new opposite press can reuse an in-progress focus check.
@@ -175,6 +190,7 @@ public:
                 webUnmodified(input()->keyboard()->pressedKeys(),swallowed,scan),webExpected==identity());
             if(route==WebCapture::Defer&&!key.isEmpty()){
                 bool scrolling=webScrollKey(key,webUp,webDown,webClose,webBack,webPrevTab,webNextTab,webReopen,webReload);
+                if(!scrolling||webMotion.direction!=(key==webDown?1:-1))webMotion.reset();
                 if(scrolling&&pendingCommand.isScroll()&&queuedWebKeys.isEmpty()&&!webActionInFlight)pendingCommand.redirectScroll(key);
                 else {queuedWebKeys.append(key);queuedExpected=webExpected;}
                 swallowed.insert(scan);
@@ -182,6 +198,7 @@ public:
                 return true;
             }
             if(route==WebCapture::Command){
+                if(!webScrollKey(key,webUp,webDown,webClose,webBack,webPrevTab,webNextTab,webReopen,webReload)||webMotion.direction!=(key==webDown?1:-1))webMotion.reset();
                 pendingCommand.begin(key,webScrollKey(key,webUp,webDown,webClose,webBack,webPrevTab,webNextTab,webReopen,webReload));if(webScrollKey(key,webUp,webDown,webClose,webBack,webPrevTab,webNextTab,webReopen,webReload)){webRepeat.press(scan,clock.elapsed());webHoldExpected=identity();}webLease.restart();swallowed.insert(scan);event("web-key",key);return true;
             }
             clearWeb();
@@ -198,7 +215,7 @@ public:
         }
         return false; // Preserve every Ctrl press/release and every ordinary chord.
     }
-    bool pointerMotion(PointerMotionEvent *) override {if(!injecting&&mode)cancel("pointer-motion");return false;}
+    bool pointerMotion(PointerMotionEvent *) override {if(!injecting){clearWeb();if(mode)cancel("pointer-motion");}return false;}
     bool pointerButton(PointerButtonEvent *) override {if(!injecting){taps.reset();cancel("pointer-button");}return false;}
     bool pointerAxis(PointerAxisEvent *) override {if(!injecting){taps.reset();cancel("pointer-scroll");}return false;}
     bool touchDown(TouchDownEvent *) override {cancel("touch");return false;}
@@ -233,6 +250,7 @@ public Q_SLOTS:
             clearWeb(stop);return true;
         }
         if(!live()||QString::fromUtf8(QJsonDocument(w).toJson(QJsonDocument::Compact))!=identity()||!supportedWebBrowser(w)||!webContextSafe(value,QRectF(currentWindow()->clientGeometry()))){clearWeb();return false;}
+        if(webMotion.direction&&(motionContext["focus"]!=value["focus"]||motionContext["document"]!=value["document"]||motionContext["viewport"]!=value["viewport"]||motionContext["scrollPoint"]!=value["scrollPoint"])){webRepeat.reset();webMotion.reset();}
         webExpected=identity();webContext=value;webActionInFlight=false;webLease.restart();
         if(!queuedWebKeys.isEmpty()){
             injecting=true;flushQueuedText(false);injecting=false;
@@ -264,11 +282,7 @@ public Q_SLOTS:
         if(input()->pointer()->focus()!=target){injecting=false;return false;}
         int direction=action==WebKeyAction::Down?1:-1;
         if(originals.isEmpty()){
-            // Chromium maps a 120-unit wheel tick to 48 CSS pixels. Send
-            // high-resolution wheel units so viewport-relative repeats do not
-            // inherit the separate continuous-axis scaling (12x on Chromium).
-            double pixels=fresh["viewport"].toArray()[3].toDouble()*0.5;
-            input()->pointer()->processAxis(PointerAxis::Vertical,direction*pixels/4.8,qRound(direction*pixels*120.0/48.0),PointerAxisSource::Wheel,false,now());
+            motionContext=fresh;webMotion.confirm(direction,fresh["viewport"].toArray()[3].toDouble(),clock.elapsed());
         }else input()->pointer()->processAxis(PointerAxis::Vertical,direction*steps*15,direction*steps*120,PointerAxisSource::Wheel,false,now());
         input()->pointer()->processFrame();flushQueuedText(false);injecting=false;return true;
     }
