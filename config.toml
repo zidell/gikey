@@ -1,32 +1,31 @@
-# 같은 쪽 Ctrl을 두 번 탭. 기존 Ctrl+C 등은 원래 앱으로 전달.
-trigger = "double_ctrl"
-alphabet = "qwerasdfzxcv"
-ctrl_side = "either" # left / right / either
+alphabet = 'qwertasdfgzxcvb'
+ctrl_side = 'either'
+trigger = 'double_ctrl'
+
+[appearance]
+click_color = '#ffffdf64'
+font_size = 10
+matched_opacity = 0.29999999999999999
+padding_x = 2
+padding_y = 2
+scroll_border_width = 2
+scroll_color = '#ff69c9ff'
+
+[platform.linux]
+trigger = 'double_ctrl'
+
+[platform.macos]
+trigger = 'double_cmd'
+
+[platform.windows]
+trigger = 'double_ctrl'
+
+[scroll]
+down = 'f'
+steps = 3
+up = 'd'
 
 [timing]
 double_tap_ms = 320
 max_hold_ms = 220
 recognition_timeout_ms = 1800
-
-[scroll]
-up = "d"
-down = "f"
-steps = 3
-
-[appearance]
-font_size = 10 # 이전 12에서 두 단계 축소 (pt)
-padding_x = 2
-padding_y = 2
-matched_opacity = 0.3
-scroll_border_width = 2
-click_color = "#ffdf64"
-scroll_color = "#69c9ff"
-
-[platform.linux]
-trigger = "double_ctrl"
-
-[platform.windows]
-trigger = "double_ctrl"
-
-[platform.macos]
-trigger = "double_cmd"

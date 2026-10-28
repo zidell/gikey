@@ -9,8 +9,8 @@
 #include <stdexcept>
 struct Config {
     QString triggerLabel="Ctrl";
-    QString alphabet="qwerasdfzxcv", side="either", up="d", down="f";
-    int tapMs=320,holdMs=220,timeoutMs=1800,steps=3,fontSize=10,paddingX=0,paddingY=0,borderWidth=2;
+    QString alphabet="qwertasdfgzxcvb", side="either", up="d", down="f";
+    int tapMs=320,holdMs=220,timeoutMs=1800,steps=3,fontSize=10,paddingX=2,paddingY=2,borderWidth=2;
     double matchedOpacity=.3;
     QColor clickColor="#ffdf64",scrollColor="#69c9ff";
     static Config load(const QString &path);
