@@ -1,5 +1,15 @@
 # 검증 기록
 
+## 2026-10-29 · WebKit 자동 웹 모드 포커스와 스크롤 좌표
+
+- Linux Whooing 실기에서 D 입력 후 문서 scroll origin이 -783→0, F 입력 후 0→-783으로 바뀌는 실제 양방향 이동을 확인했다. KWin의 휠 필터·단위를 유지하고 GTK의 비동기 휠 처리가 끝나기 전에 가상 포인터 위치가 복원되지 않도록 조정했다. 실제 커서는 이동하지 않으며 물리 포인터 입력은 복원 대기를 취소하거나 즉시 복원한다. 공유 ScrollPolicy는 변경하지 않았다.
+- 임시 Wayland 프로토콜 로거 제거 후 Linux Release 빌드 및 CTest 13/13 통과. 기본 run.sh로 빌드 성공 후 실행본을 교체했다.
+
+- WebKit은 문서·스크롤 영역·실제 입력칸을 동시에 FOCUSED로 보고한다. 공통 `web_focus.h`에서 같은 조상 체인의 가장 안쪽 요소를 선택하고, 다른 가지의 포커스는 거부한다. 입력칸의 F/D는 실제 문자 입력으로 전달되는 것을 확인하고 시험 문자열을 지웠다. 전송은 하지 않았다.
+- WebKitGTK의 기본 본문은 FOCUSED 집합이 비어 있다. 이 provider에서만 URL·활성 창 ancestry·실제 host viewport 크기·문서 표시·hit test를 확인한 단일 문서를 본문으로 판정한다. 명시적 포커스나 여러 문서 후보가 있으면 이 경로를 사용하지 않는다. 앱 이름 예외는 없다.
+- WebKit 상대 scroll-container 좌표에 포함되는 콘텐츠 scroll offset을 host 원점으로 오인하지 않도록 정규화한다. 문서 원점이 viewport 위로 이동해 SHOWING이 꺼져도 VISIBLE과 측정된 host viewport로 문서 표시를 확인한다. 일반 대상과 입력칸의 표시·편집 상태 검증은 유지한다.
+- 휠 후보점은 공통 함수에서 중앙, 오른쪽, 왼쪽 순서로 정한다. Linux와 macOS 어댑터가 모두 이 함수를 사용하며 중첩 scroller hit 검사는 유지한다. macOS·Windows 네이티브 빌드·실기는 이 Linux 기기에서 수행하지 않았다.
+
 ## 2026-10-29 · 앱 이름에 의존하지 않는 웹 모드와 CSD 좌표
 
 - 웹 모드 후보 판정은 공통 `web_navigation.h`에서 처리한다. Linux·macOS 모두 앱 이름 제한을 제거하고 실제 웹 문서 ancestry·URL·비편집 포커스·좌표·hit test가 확인된 경우에만 활성화한다. Windows 자동 웹 모드는 기존 미구현 상태를 유지한다.

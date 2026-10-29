@@ -3,6 +3,7 @@
 #include "accessibility.h"
 #include "mac_ax.h"
 #include "web_navigation.h"
+#include "web_focus.h"
 #include "web_hints.h"
 #include <QElapsedTimer>
 #include <QHash>
@@ -123,7 +124,7 @@ struct Accessibility::Private {
         auto clip=client;QRectF page;
         for(auto &item:chain){check();auto r=axBounds(item.get());if(!r.isEmpty())clip=clipToViewport(r,clip);if(CFEqual(item.get(),document.get())){page=clip;break;}}
         QPointF point;bool found=false;
-        for(auto candidate:{QPointF(page.right()-24,page.center().y()),QPointF(page.left()+24,page.center().y()),page.center()}){
+        for(auto candidate:webScrollPoints(page)){
             check();if(!page.contains(candidate))continue;AXUIElementRef hit=nullptr;
             if(AXUIElementCopyElementAtPosition(system.get(),candidate.x(),candidate.y(),&hit)!=kAXErrorSuccess||!hit)continue;
             auto current=CFRef<AXUIElementRef>(hit);

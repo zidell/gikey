@@ -33,6 +33,8 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     require(localDocumentToViewport({0,0,1280,752},{274,162,1280,752}).mapRect(QRectF{100,100,40,20})==QRectF(374,262,40,20),"Local WebView document origin failed");
     bool rejectedLocal=false;try{localDocumentToViewport({0,0,1370,890},{274,162,1280,752});}catch(...){rejectedLocal=true;}
     require(rejectedLocal,"Unmatched embedded viewport accepted");
+    auto embedded=embeddedViewportToHost({0,-783,1280,752},{274,162,1280,752});
+    require(embedded.mapRect(QRectF(250,56,633,141))==QRectF(524,218,633,141),"WebKit content scroll offset shifted the host origin");
     auto doc=documentToViewport({334,65,2226,1375},{239,47,1590,982},{});
     auto button=doc.mapRect(QRectF{422,309,159,78});require(std::abs(button.x()-301.857)<.01&&std::abs(button.y()-221.286)<.01,"Chromium mixed coordinate mapping failed");
     require(documentToViewport({400,200,1800,2400},{300,150,900,500},doc,true)==doc,"Clipped nested document must retain renderer coordinates");

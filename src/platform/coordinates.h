@@ -54,3 +54,9 @@ inline QTransform localDocumentToViewport(const QRectF &document,const QRectF &v
     require(scale>=.125&&scale<=8&&std::abs(scale-other)*document.height()<=3,"웹 접근성 좌표 배율을 확인하지 못했습니다");
     return QTransform(scale,0,0,scale,viewport.x()-document.x()*scale,viewport.y()-document.y()*scale);
 }
+
+// A renderer's scroll-container origin can include its content scroll offset.
+// Its window coordinate space still starts at the embedded host slot's origin.
+inline QTransform embeddedViewportToHost(const QRectF &scrollContainer,const QRectF &host){
+    return localDocumentToViewport(QRectF(QPointF(0,0),scrollContainer.size()),host);
+}

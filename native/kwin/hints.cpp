@@ -10,8 +10,10 @@
 #include <QTimer>
 #include <QSet>
 #include <QScopeGuard>
+#include <QPointer>
 #include <input.h>
 #include <input_event.h>
+#include <input_event_spy.h>
 #include <keyboard_input.h>
 #include <pointer_input.h>
 #include <workspace.h>
@@ -22,6 +24,7 @@
 #include <wayland/seat.h>
 #include <wayland/pointer.h>
 #include <wayland/surface.h>
+#include <wayland/clientconnection.h>
 #include <wayland/display.h>
 #include <linux/input-event-codes.h>
 #include "tap_detector.h"
@@ -45,6 +48,21 @@ class GikeyInputAdapter : public QObject, public InputEventFilter {
     bool webActionInFlight=false;
     qint64 smoothUntil=0,motionCheck=0;
     int smoothSteps=0;
+    bool firstScrollFrame=true,pointerRestorePending=false;
+    QPointer<SurfaceInterface> restoreSurface;
+    QPointF restorePosition;
+    quint64 restoreGeneration=0;
+    void restorePointer(){
+        if(!pointerRestorePending)return;
+        pointerRestorePending=false;++restoreGeneration;
+        auto server=waylandServer();auto seat=server?server->seat():nullptr;auto pointer=seat?seat->pointer():nullptr;if(!pointer)return;
+        bool wasInjecting=injecting;injecting=true;seat->setTimestamp(now());
+        if(restoreSurface){pointer->sendEnter(restoreSurface,restorePosition,seat->display()->nextSerial());pointer->sendMotion(restorePosition);}
+        else pointer->sendLeave(seat->display()->nextSerial());
+        pointer->sendFrame();injecting=wasInjecting;restoreSurface.clear();
+    }
+    void cancelPointerRestore(){pointerRestorePending=false;restoreSurface.clear();++restoreGeneration;}
+
     QPointF smoothPoint;
     QString webExpected,queuedExpected;
     PendingWebCommand pendingCommand;
@@ -56,7 +74,7 @@ class GikeyInputAdapter : public QObject, public InputEventFilter {
     QString expected;
     QSet<uint> swallowed;
     QJsonArray events;
-    static auto now(){return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch());}
+    static std::chrono::microseconds now(){return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch());}
     bool locked() const {return waylandServer() && waylandServer()->isScreenLocked();}
     bool live() const {return enabled && lease.isValid() && lease.elapsed()<2000 && !locked();}
     void diagnostic(QString name,QJsonObject fields={}){Q_EMIT Diagnostic(name,QString::fromUtf8(QJsonDocument(fields).toJson(QJsonDocument::Compact)));}
@@ -108,30 +126,43 @@ class GikeyInputAdapter : public QObject, public InputEventFilter {
         if(seat->isDrag()||input()->pointer()->areButtonsPressed()||input()->pointer()->isConstrained())return reject("pointer-busy");
         auto [destination,position]=surface->mapToInputSurface(target->inputTransformation().map(point));
         if(!destination||destination->lockedPointer()||destination->confinedPointer())return reject("target-constrained");
-        auto previous=pointer->focusedSurface();QPointF previousPosition;
-        if(previous){
+        auto previous=pointerRestorePending?restoreSurface.data():pointer->focusedSurface();QPointF previousPosition;
+        if(pointerRestorePending)previousPosition=restorePosition;
+        else if(previous){
             auto root=seat->focusedPointerSurface();if(!root)return reject("pointer-root-missing");
             auto mapped=root->mapToInputSurface(seat->focusedPointerSurfaceTransformation().map(seat->pointerPos()));
             if(mapped.first!=previous)return reject("pointer-focus-changing");
             previousPosition=mapped.second;
         }
+        if(firstScrollFrame){firstScrollFrame=false;diagnostic("web.scroll_target",{{"point",QJsonArray{point.x(),point.y()}},{"input",QJsonArray{position.x(),position.y()}},{"root_pid",int(surface->client()->processId())},{"target_pid",int(destination->client()->processId())}});}
         seat->setTimestamp(now());
+        if(!pointerRestorePending){restoreSurface=previous;restorePosition=previousPosition;pointerRestorePending=true;}
         const bool previousInjection=injecting;injecting=true;
-        const auto restoreFocus=qScopeGuard([&]{
-            if(previous){
-                pointer->sendEnter(previous,previousPosition,seat->display()->nextSerial());
-                pointer->sendMotion(previousPosition);
-            }else pointer->sendLeave(seat->display()->nextSerial());
-            pointer->sendFrame();
-            injecting=previousInjection;
-        });
+        const auto finishInjection=qScopeGuard([&]{injecting=previousInjection;});
         pointer->sendEnter(destination,position,seat->display()->nextSerial());
-        pointer->sendMotion(position);
-        // Preserve KWin's normal wheel filters and client delivery semantics.
-        // Only the client-side pointer location is virtual; the real cursor
-        // never enters the global motion path.
-        input()->pointer()->processAxis(PointerAxis::Vertical,delta,discrete,PointerAxisSource::Wheel,false,now());
+        pointer->sendMotion(position);pointer->sendFrame();
+        // processAxis() first updates focus from the real cursor position,
+        // which can undo the virtual target above. Keep the normal wheel
+        // spies/filters and units, but use the validated position and surface.
+        // No global pointer motion or direct, unfiltered sendAxis is used.
+        input()->setLastInputHandler(input()->pointer());
+        Q_EMIT input()->pointerAxisChanged(PointerAxis::Vertical,delta);
+        PointerAxisEvent event{
+            .device=nullptr,.position=point,.delta=delta,.deltaV120=discrete,
+            .orientation=Qt::Vertical,.source=PointerAxisSource::Wheel,
+            .buttons=input()->pointer()->buttons(),.modifiers=input()->keyboardModifiers(),
+            .modifiersRelevantForGlobalShortcuts=input()->modifiersRelevantForGlobalShortcuts(),
+            .inverted=false,.timestamp=now()
+        };
+        input()->processSpies(&InputEventSpy::pointerAxis,&event);
+        input()->processFilters(&InputEventFilter::pointerAxis,&event);
         input()->pointer()->processFrame();
+        // GTK dispatches wheel events asynchronously. Restoring motion in the
+        // same batch can replace the event's target before it is handled.
+        // Keep only client-side hover until the scroll frame has been read;
+        // the compositor cursor never moves. Real pointer input restores first.
+        const auto generation=++restoreGeneration;
+        QTimer::singleShot(24,this,[this,generation]{if(generation==restoreGeneration)restorePointer();});
         return true;
     }
     void smoothScroll(){
@@ -190,7 +221,7 @@ public:
             if(mode==3&&scrollRepeat.due(clock.elapsed())){scrollRepeat.repeated(clock.elapsed());event("key",letter(scrollRepeat.code));}
         });t->setTimerType(Qt::PreciseTimer);t->start(8);
     }
-    ~GikeyInputAdapter() override {QDBusConnection::sessionBus().unregisterObject("/Gikey");}
+    ~GikeyInputAdapter() override {restorePointer();QDBusConnection::sessionBus().unregisterObject("/Gikey");}
     bool keyboardKey(KeyboardKeyEvent *e) override {
         if(injecting)return false;
         const uint scan=e->nativeScanCode;
@@ -271,9 +302,9 @@ public:
         }
         return false; // Preserve every Ctrl press/release and every ordinary chord.
     }
-    bool pointerMotion(PointerMotionEvent *) override {if(!injecting){if(mode)cancel("pointer-motion");else pauseWeb();}return false;}
-    bool pointerButton(PointerButtonEvent *) override {if(!injecting){taps.reset();chordTrigger.reset();if(mode)cancel("pointer-button");else pauseWeb();}return false;}
-    bool pointerAxis(PointerAxisEvent *) override {if(!injecting){taps.reset();chordTrigger.reset();if(mode)cancel("pointer-scroll");else pauseWeb();}return false;}
+    bool pointerMotion(PointerMotionEvent *e) override {if(!injecting){cancelPointerRestore();if(webMotion.code())diagnostic("web.motion_cancelled",{{"reason","pointer-motion"},{"point",QJsonArray{e->position.x(),e->position.y()}},{"generated",e->device==nullptr}});if(mode)cancel("pointer-motion");else pauseWeb();}return false;}
+    bool pointerButton(PointerButtonEvent *) override {if(!injecting){restorePointer();taps.reset();chordTrigger.reset();if(mode)cancel("pointer-button");else pauseWeb();}return false;}
+    bool pointerAxis(PointerAxisEvent *e) override {if(!injecting){restorePointer();if(webMotion.code())diagnostic("web.motion_cancelled",{{"reason","pointer-scroll"},{"generated",e->device==nullptr}});taps.reset();chordTrigger.reset();if(mode)cancel("pointer-scroll");else pauseWeb();}return false;}
     bool touchDown(TouchDownEvent *) override {cancel("touch");return false;}
 Q_SIGNALS:
     void Event(QString type,QString key);
@@ -342,6 +373,7 @@ public Q_SLOTS:
         // Fresh checks renew a short lease, so a stalled worker cannot keep
         // scrolling indefinitely. Preserve elapsed frame time across renewals.
         auto time=clock.elapsed();
+        if(!originals.isEmpty())firstScrollFrame=true;
         if(!smoothUntil||time>=smoothUntil){webMotion.resume(time);}
         smoothPoint=scrollPoint;smoothSteps=steps;smoothUntil=time+250;
         webRepeat.repeated(time,180);motionCheck=time+180;

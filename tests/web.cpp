@@ -2,12 +2,26 @@
 #include "core.h"
 #include "platform/web_navigation.h"
 #include "platform/web_hints.h"
+#include "platform/web_focus.h"
 #include <QCoreApplication>
 #include <cstdio>
 #include "../native/kwin/held_scroll.h"
 #include "../src/platform/scroll_policy.h"
 #include "../native/kwin/smooth_scroll.h"
 int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
+    require(webDocumentVisible(true,false,true)&&webDocumentVisible(true,true,false),"Scrolled document visibility rejected");
+    require(!webDocumentVisible(false,true,true)&&!webDocumentVisible(true,false,false),"Hidden or unmeasured document admitted");
+    auto scrollPoints=webScrollPoints({274,162,1274,752});
+    require(scrollPoints.size()==3&&scrollPoints[0]==QPointF(911,538)&&scrollPoints[1]==QPointF(1524,538)&&scrollPoints[2]==QPointF(298,538),"Main document scroll point must precede sidebars");
+    require(implicitWebBodyFocus(0,1,true),"Verified default document body rejected");
+    require(!implicitWebBodyFocus(1,1,true)&&!implicitWebBodyFocus(0,2,true)&&!implicitWebBodyFocus(0,0,true)&&!implicitWebBodyFocus(0,1,false),"Unverified or competing body focus accepted");
+    require(focusedWebLeaf({"scroll","document","entry"},{{"window"},{"scroll","window"},{"document","scroll","window"}})==2,"WebKit ancestor focus hid editor focus");
+    require(focusedWebLeaf({"document","scroll"},{{"scroll","window"},{"window"}})==0,"Body focus root was not selected");
+    require(focusedWebLeaf({"left","right"},{{"document","window"},{"document","window"}})==-1,"Unrelated focused controls accepted");
+    require(focusedWebLeaf({"entry","entry"},{{"document"},{"document"}})==0,"Duplicate focus was treated as ambiguity");
+    require(focusedWebLeaf({"entry"},{{"document","window"}})==0,"Single editor focus rejected");
+    require(focusedWebLeaf({},{} )==-1&&focusedWebLeaf({""},{{}})==-1&&focusedWebLeaf({"entry"},{})==-1,"Missing focus evidence accepted");
+
     for(auto action:{"click","press","jump","check","select"})require(webClickAction(action),"Explicit default click action omitted");
     for(auto action:{"doDefault","showContextMenu","scrollDown","focus",""})require(!webClickAction(action),"Generic/scroll action treated as a click");
     require(webLayoutRole("section")&&webLayoutRole("grouping")&&!webLayoutRole("document web")&&!webLayoutRole("scroll pane"),"Layout wrappers confused with viewport boundaries");
