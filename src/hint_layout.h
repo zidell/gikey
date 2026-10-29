@@ -11,33 +11,50 @@ struct HintLabelGroup {
     QVector<QRectF> cells;
     QRectF box;
 };
-// Independent compact controls inside a clickable row belong on their actual
-// hit box, not above the row in another control's/title-bar area.
-inline QVector<bool> nestedControlAnchors(const QVector<QRectF> &targets,const QVector<bool> &clicks){
-    QVector<bool> centered(targets.size(),false);
+// Use the smallest containing row: a whole tab strip also contains each X,
+// but its label must not compete with the individual tab's title anchor.
+inline QVector<int> nestedControlParents(const QVector<QRectF> &targets,const QVector<bool> &clicks){
+    QVector<int> parents(targets.size(),-1);
     for(int i=0;i<targets.size();++i){
         auto child=targets[i];if(!clicks[i]||child.width()>40||child.height()>40)continue;
         for(int j=0;j<targets.size();++j){
             auto parent=targets[j];
-            if(i!=j&&clicks[j]&&parent.width()>2*child.width()&&parent.height()<=2*child.height()+8&&parent.contains(child)){centered[i]=true;break;}
+            if(i!=j&&clicks[j]&&parent.width()>2*child.width()&&parent.height()<=2*child.height()+8&&parent.contains(child)){
+                auto previous=parents[i];
+                if(previous<0||parent.width()*parent.height()<targets[previous].width()*targets[previous].height())parents[i]=j;
+            }
         }
     }
+    return parents;
+}
+// Independent compact controls inside a clickable row belong on their actual
+// hit box, not above the row in another control's/title-bar area.
+inline QVector<bool> nestedControlAnchors(const QVector<QRectF> &targets,const QVector<bool> &clicks){
+    auto parents=nestedControlParents(targets,clicks);QVector<bool> centered(targets.size(),false);
+    for(int i=0;i<parents.size();++i)centered[i]=parents[i]>=0;
     return centered;
 }
 // Keep a container and its independent child's labels at their own controls.
 // Some providers expose close buttons as children, others as contained siblings.
 inline QVector<QRectF> separateNestedHintLabels(QVector<QRectF> labels,const QVector<QRectF> &targets,const QVector<bool> &clicks,const QRectF &viewport){
     const auto original=labels;constexpr double gap=4;
+    auto parents=nestedControlParents(targets,clicks);
     for(int i=0;i<labels.size();++i){
         if(!clicks[i]||targets[i].width()<=40)continue;
-        auto visible=targets[i].intersected(viewport);QVector<QPair<double,double>> blocked;bool collision=false;
+        auto visible=targets[i].intersected(viewport);QVector<QPair<double,double>> blocked;
+        bool row=parents.contains(i),collision=row;
+        // Both left-X and right-X rows use their interior. Otherwise a right-X
+        // tab never collides at its upper-left anchor and remains on the edge,
+        // where neighbouring strip controls can push it outside the tab.
+        auto preferred=original[i];
+        if(row&&visible.height()>=preferred.height())preferred.moveTop(visible.center().y()-preferred.height()/2);
         for(int j=0;j<labels.size();++j){
             if(i==j||!clicks[j]||targets[i].width()<=2*targets[j].width()||!targets[i].contains(targets[j]))continue;
             auto obstacle=original[j].united(targets[j]).adjusted(-gap,-gap,gap,gap);
-            if(obstacle.bottom()<original[i].top()||obstacle.top()>original[i].bottom())continue;
+            if(obstacle.bottom()<preferred.top()||obstacle.top()>preferred.bottom())continue;
             double a=std::max(visible.left(),obstacle.left()),b=std::min(visible.right(),obstacle.right());if(a>=b)continue;
             blocked.append({a,b});
-            collision|=original[i].adjusted(-gap,-gap,gap,gap).intersects(original[j]);
+            collision|=preferred.adjusted(-gap,-gap,gap,gap).intersects(original[j]);
         }
         if(!collision)continue;
         std::sort(blocked.begin(),blocked.end());
@@ -50,7 +67,7 @@ inline QVector<QRectF> separateNestedHintLabels(QVector<QRectF> labels,const QVe
         };
         for(auto span:blocked){trySpan(span.first);left=std::max(left,span.second);}
         trySpan(visible.right());
-        if(found)labels[i].moveLeft(bestX);
+        if(found){labels[i]=preferred;labels[i].moveLeft(bestX);}
     }
     return labels;
 }

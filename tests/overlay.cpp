@@ -27,12 +27,31 @@ int main(int argc,char **argv){
         auto separated=separateNestedHintLabels(nestedLabels,nestedTargets,{true,true,true,true},{0,0,800,600});
         check(separated[0].center().x()==nestedTargets[0].center().x(),"Containing target hint was not placed over its own free center");
         check(separated[1]==nestedLabels[1]&&separated[3]==nestedLabels[3],"Nested close hint moved from its own anchor");
-        check(separated[2]==nestedLabels[2],"Noncolliding title hint moved unnecessarily");
+        check(separated[2].center()==nestedTargets[2].center(),"Right-close row hint was not placed inside its own row");
         check(groupHintLabels(separated,nestedTargets,{0,0,800,600}).size()==4,"Title and close hints still share the close anchor");
         auto scrollLabels=separateNestedHintLabels(nestedLabels,nestedTargets,{false,true,true,true},{0,0,800,600});
         check(scrollLabels[0]==nestedLabels[0],"Scroll label was repositioned as a click container");
         auto clipped=separateNestedHintLabels({{0,80,24,18},{0,78,24,18}},{{-1000,80,1500,28},{0,85,18,18}},{true,true},{0,0,800,600});
         check(QRectF(0,0,800,600).contains(clipped[0]),"Partially visible container moved its label offscreen");
+        // Chrome exposes overlapping tab boxes inside two clickable strip
+        // containers. The title belongs inside its tab even when the X is on
+        // the right and does not collide with the old upper-left title anchor.
+        QVector<QRectF> chromeTargets{{381,27,1980,41},{409,27,1684,41}};
+        QVector<QRectF> chromeLabels{{381,27,24,18},{409,27,24,18}};
+        QVector<bool> chromeClicks{true,true};
+        for(int i=0;i<7;++i){
+            auto x=409.+238*i;
+            chromeTargets.append({x,27,256,41});chromeLabels.append({x,27,24,18});chromeClicks.append(true);
+            chromeTargets.append({x+214,33,28,28});chromeLabels.append({x+216,38,24,18});chromeClicks.append(true);
+        }
+        auto chromeAnchors=nestedControlAnchors(chromeTargets,chromeClicks);
+        auto chromeSeparated=separateNestedHintLabels(chromeLabels,chromeTargets,chromeClicks,{0,0,3008,1692});
+        auto chromeGroups=groupHintLabels(chromeSeparated,chromeTargets,{0,0,3008,1692},chromeAnchors);
+        for(int i=2;i<chromeTargets.size();++i){
+            auto g=std::find_if(chromeGroups.cbegin(),chromeGroups.cend(),[&](auto &group){return group.members.contains(i);});
+            auto cell=g->cells[g->members.indexOf(i)];
+            check(cell.center()==chromeTargets[i].center(),"Chrome tab title or X was pushed away from its own center");
+        }
         // Real tab/close rectangles collected from Terminal.app and Ghostty.
         // Render-only geometry checks do not activate either application.
         for(auto pair:QVector<QPair<QRectF,QRectF>>{{{1052,582,715,28},{1055,587,18,18}},{{757,86,604,28},{761,91,18,18}},{{1125,551,469,42},{1573,562,20,20}}}){
