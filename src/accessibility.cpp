@@ -118,14 +118,18 @@ struct Accessibility::Private {
         auto rule=owned(atspi_match_rule_new(required.get(),ATSPI_Collection_MATCH_ALL,nullptr,ATSPI_Collection_MATCH_ALL,nullptr,ATSPI_Collection_MATCH_ALL,nullptr,ATSPI_Collection_MATCH_ALL,FALSE));
         auto matches=checked([&](GError **e){return atspi_collection_get_matches(collection.get(),rule.get(),ATSPI_Collection_SORT_ORDER_CANONICAL,3,TRUE,e);});
         std::shared_ptr<GArray> focused(matches,[](GArray *a){if(!a)return;for(guint i=0;i<a->len;++i)if(auto n=g_array_index(a,AtspiAccessible*,i))g_object_unref(n);g_array_unref(a);});
-        require(matches&&matches->len==1,"웹 포커스를 확정하지 못했습니다");
+        if(!matches||matches->len!=1)return {{"safe",false},{"reason","focus-changing"}};
         auto node=owned(static_cast<AtspiAccessible*>(g_object_ref(g_array_index(matches,AtspiAccessible*,0))));
         auto focusId=nodeId(node.get());QVector<Ref<AtspiAccessible>> chain;Ref<AtspiAccessible> document;bool reached=false;
         for(int depth=0;node&&depth<=40;++depth){check();++visited;atspi_accessible_clear_cache_single(node.get());auto states=owned(atspi_accessible_get_state_set(node.get()));auto role=cachedRole(node.get());
-            if(!isVisible(states.get()))return {{"safe",false}};
+            // A clicked link/group may retain focus after scrolling offscreen.
+            // SHOWING describes viewport visibility, not keyboard ownership.
+            // Only the active document/root must remain visible; a defunct
+            // node is still retried rather than treated as confirmed body focus.
+            if(state(states.get(),ATSPI_STATE_DEFUNCT)||((role=="document web"||nodeId(node.get())==nodeId(root.get()))&&!isVisible(states.get())))return {{"safe",false},{"reason","hidden-node"}};
             if(webTextFocus(role,state(states.get(),ATSPI_STATE_EDITABLE)))return {{"safe",false},{"textInput",true},{"focus",focusId}};
             if(QStringList{"terminal","application","list box","menu","popup menu"}.contains(role))return {{"safe",false}};
-            if(depth==0&&!webBodyFocus(role))return {{"safe",false}};
+            if(depth==0&&!webBodyFocus(role))return {{"safe",false},{"reason","non-body-role"},{"focusRole",role}};
             if(role=="document web"){if(document)return {{"safe",false}};document=node;}
             chain.prepend(node);
             if(nodeId(node.get())==nodeId(root.get())){reached=true;break;}
@@ -150,7 +154,7 @@ struct Accessibility::Private {
             }
             if(pointFound)break;
         }
-        if(!pointFound)return {{"safe",false}};
+        if(!pointFound)return {{"safe",false},{"reason","scroll-target-changing"}};
         QJsonObject result{{"scrollPoint",QJsonArray{scrollPoint.x(),scrollPoint.y()}},{"safe",true},{"focus",focusId},{"document",nodeId(document.get())},{"viewport",rectToJson(viewport)}};
         if(!webContextSafe(result,rectFromJson(window["clientBox"])))return {{"safe",false}};
         webDocument=document;webViewport=viewport;webTransform=transform;return result;
@@ -299,7 +303,13 @@ struct Accessibility::Private {
         while(current){check();atspi_accessible_clear_cache_single(current.get());auto s=owned(atspi_accessible_get_state_set(current.get()));
             auto component=owned(atspi_accessible_get_component_iface(current.get()));
             if(component){require(isVisible(s.get()),"대상이 표시되지 않습니다");auto r=transforms.value(nodeId(current.get()),QTransform::fromTranslate(offset.x(),offset.y())).mapRect(nodeBounds(component.get()));if(depth==0)raw=r;clip=clipToViewport(r,clip);require(!clip.isEmpty(),"대상이 viewport 밖에 있습니다");}
-            if(depth==0)require(isEnabled(s.get())&&nodeName(current.get())==wanted.name&&roleName(current.get())==wanted.role,"대상이 변경되었습니다");
+            if(depth==0){
+                auto name=nodeName(current.get());
+                bool enabled=isEnabled(s.get()),label=matchesTargetLabel(wanted,name),role=roleName(current.get())==wanted.role;
+                if(!enabled||!label||!role)logEvent("accessibility.target_mismatch",{{"enabled",enabled},{"label_match",label},{"role_match",role}},"debug");
+                require(enabled&&label&&role,"대상이 변경되었습니다");
+                if(name!=wanted.name)logEvent("accessibility.tab_label_changed",{},"debug");
+            }
             if(nodeId(current.get())==nodeId(root.get()))break;
             current=owned(checked([&](GError **e){return atspi_accessible_get_parent(current.get(),e);}));require(++depth<=40,"대상 부모 조회 제한");
         }
@@ -332,6 +342,10 @@ QJsonObject Accessibility::request(const QJsonObject &request){
         if(terminalViewport(w)){
             auto panes=captureTerminalPanes(w,d->budget-int(d->timer.elapsed()),d->terminalPanes);
             if(!panes.isEmpty()){QJsonArray targets;for(auto &pane:panes)targets.append(pane.json());targets.append(terminalViewport(w)->json());
+                // Native pane frames complement Ghostty's accessible tab bar.
+                // Keep working pane hints even if optional toolkit collection fails.
+                try{for(auto value:d->collect(w)["targets"].toArray())if(value.toObject()["kind"].toString()=="click")targets.append(value);}
+                catch(const std::exception &e){logEvent("terminal.controls_failed",{{"error",QString::fromUtf8(e.what())}},"debug");}
                 return withDecorationTargets({{"targets",targets},{"source","terminal-pane-frames"},{"query_ms",d->timer.elapsed()}},w);}
         }
         if(request["operation"]=="browser-controls"){auto browser=withDecorationTargets(d->collect(w,false,true),w);browser["stage"]="browser";return browser;}

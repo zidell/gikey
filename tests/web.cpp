@@ -110,6 +110,9 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     require(webCapture(true,true,true,true,false)==WebCapture::Pass,"Commands captured in a different window");
     require(webBodyFocus("push button")&&webBodyFocus("check box")&&webBodyFocus("link"),"Non-editable page controls disabled navigation");
     require(webTextFocus("entry",false)&&webTextFocus("text",true)&&!webTextFocus("push button",false),"Input focus confused with page controls");
+    for(auto role:{"panel","grouping","list","list item","table cell","article"})require(webBodyFocus(role),"AJAX structural focus disabled body navigation");
+    require(transientWebContext({{"safe",false},{"reason","focus-changing"}})&&transientWebContext({{"error","stale node"}}),"AJAX focus replacement lost capture lease");
+    require(!transientWebContext({{"textInput",true},{"reason","hidden-node"}})&&!transientWebContext({{"safe",false},{"reason","non-body-role"}}),"Input/chrome focus was treated as a transient body");
     require(!webBodyFocus("unknown control"),"Unknown custom control assumed safe");
     auto changed=context;changed["focus"]="editor";require(!sameWebContext(context,changed)&&webDisposition(context,changed,client,true)==WebDisposition::Execute,"Valid non-editable focus change was treated as text");
     changed=context;changed["document"]="another-tab";require(!sameWebContext(context,changed),"Tab change passed revalidation");

@@ -8,6 +8,7 @@ QString WebInputSession::takeScrollRun(){return queued.takeScrollRun(cfg.webUp,c
 bool WebInputSession::plain() const{return webUnmodified(pressed,owned);}
 bool WebInputSession::fresh(qint64 now) const{return lease>=0&&now-lease<600&&sameWindow(expected,window());}
 void WebInputSession::cancel(){expected={};context={};lease=-1;pending.clear();queued.clear();held.reset();motion.reset();motionUntil=0;pixelRemainder=0;motionContext={};letters.clear();transitioning=false;}
+void WebInputSession::suspend(){pending.clear();queued.clear();held.reset();motion.reset();motionUntil=0;pixelRemainder=0;transitioning=false;}
 void WebInputSession::begin(const QString &k,qint64 now,bool physical){pending.begin(k,action(k)==WebKeyAction::Up||action(k)==WebKeyAction::Down,physical);pendingAt=now;emitKey(k);}
 void WebInputSession::flush(bool all){if(!plain()||!sameWindow(expected,window()))return;auto text=takeText(all);if(!text.isEmpty())replay(text,expected);}
 void WebInputSession::reconcile(qint64 now,unsigned current){
@@ -18,6 +19,7 @@ void WebInputSession::reconcile(qint64 now,unsigned current){
     for(auto code:QSet<unsigned>(pressed))if(code!=current&&!owned.contains(code)&&!keyIsDown(code)){pressed.remove(code);letters.remove(code);}
 }
 void WebInputSession::setContext(const QJsonObject &w,const QJsonObject &value,qint64 now,bool hints){
+    if(value["suspend"].toBool()){suspend();return;}
     if(value.contains("stop_hold")){
         if(value["replay_text"].toBool()&&plain())flush(true);
         cancel();return;

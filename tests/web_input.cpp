@@ -56,5 +56,12 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     physical.clear();s.tick(2310,true,false);require(s.execute("f",5,false,false,body,2320),"Suppressed held key was mistaken for a released key");
     s.cancel();auto afterRelease=wheels.size();s.tick(2500,true,false);require(wheels.size()==afterRelease,"Hook/window cancellation kept motion alive");
     arm(2510);physical.insert(3);require(key(3,"f",true,2520)&&s.execute("f",5,false,false,body,2530),"New keydown was swallowed by stale ownership");key(3,"f",false,2540);physical.clear();
+    s.cancel();emitted.clear();wheels.clear();arm(3000);s.suspend();
+    require(key(3,"f",true,3010)&&emitted.last()=="f","Click-to-recheck gap leaked F to a site shortcut");
+    require(wheels.isEmpty(),"Suspended context executed without fresh validation");
+    require(s.execute("f",5,false,false,body,3020),"Fresh body after AJAX did not resume web mode");arm(3030);s.tick(3046,true,false);require(!wheels.isEmpty(),"Revalidated AJAX body did not scroll");key(3,"f",false,3050);s.cancel();
+    arm(3100);s.suspend();key(3,"f",true,3110);key(3,"f",false,3111);auto texts=replayed.size();
+    require(s.execute("f",5,true,false,editor,3120)&&replayed.size()==texts+1&&replayed.last()=="f","Clicking an editor failed to replay typing after recheck");s.cancel();
+    arm(3200);s.suspend();s.setContext({},{{"suspend",true}},3700);require(!key(3,"f",true,3801),"Repeated suspension extended stale capture authority");key(3,"f",false,3802);
     puts("PASS: Mac web ownership, tap/hold/reversal/release, editor replay, queues, modifiers, leases, hints and window boundaries");return 0;
 }catch(const std::exception &e){fprintf(stderr,"FAIL: %s\n",e.what());return 1;}}

@@ -7,7 +7,7 @@ class SettingsDialog:public QDialog {
     QString path;
     Config original;
     QLineEdit *alphabet,*up,*down,*clickColor,*scrollColor,*webUp,*webDown,*webClose,*webBack,*webPrevTab,*webNextTab,*webReopen,*webReload;
-    QComboBox *side;
+    QComboBox *side,*trigger;
     QSpinBox *tap,*hold,*timeout,*steps,*font,*paddingX,*paddingY,*border;
     QDoubleSpinBox *opacity;
     QCheckBox *autostart,*webAuto;

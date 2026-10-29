@@ -40,5 +40,18 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     require(key(42,false,1870,"",false,false,true)&&events.size()==count+1&&events.last()==qMakePair(QString("key"),QString("q")),"Deferred hint did not resume on Shift release");session.cancel();
     key(29,true,2000);key(29,false,2030);key(29,true,2100);key(29,false,2130);require(session.ready(),"x hint setup failed");
     require(key(45,true,2150,"x")&&session.state()==2&&events.last()==qMakePair(QString("key"),QString("x")),"x was not delivered as a hint letter");key(45,false,2160,"x");session.cancel();
+    Config chordCfg;chordCfg.trigger="ctrl_shift";InputSession chord(chordCfg);int triggered=0;
+    chord.window=[&]{return w;};chord.emitEvent=[&](QString type,QString){if(type=="trigger")++triggered;};
+    auto modifier=[&](unsigned code,int controlSide,bool shift,bool down,qint64 time,bool other=false){NativeKey e;e.code=code;e.controlSide=controlSide;e.shift=shift;e.down=down;e.up=!down;e.otherHeld=other;return chord.key(e,time);};
+    require(!modifier(29,1,false,true,2000)&&!modifier(42,0,true,true,2010,true),"Chord consumed modifier press");
+    modifier(29,1,false,false,2020,true);require(triggered==0,"Chord fired before both releases");modifier(42,0,true,false,2030);require(triggered==1&&chord.state()==1,"Chord release did not trigger");
+    chord.cancel();modifier(54,0,true,true,2100);modifier(97,2,false,true,2110,true);modifier(54,0,true,false,2120,true);modifier(97,2,false,false,2130);require(triggered==2,"Shift-first/right Ctrl chord failed");
+    chord.cancel();modifier(29,1,false,true,2200);modifier(42,0,true,true,2210,true);modifier(30,0,false,true,2220,true);modifier(30,0,false,false,2230,true);modifier(29,1,false,false,2240,true);modifier(42,0,true,false,2250);require(triggered==2,"Ctrl+Shift+letter shortcut triggered hints");
+    modifier(29,1,false,true,2300);modifier(29,1,false,false,2310);modifier(29,1,false,true,2320);modifier(29,1,false,false,2330);require(triggered==2,"Double Ctrl remained active in chord mode");
+    // macOS Command has normalized code 29 but is not physical Control.
+    modifier(29,0,false,true,2400);modifier(4152,0,true,true,2410,true);modifier(29,0,false,false,2420,true);modifier(4152,0,true,false,2430);require(triggered==2,"Command+Shift was mistaken for Control+Shift");
+    modifier(4155,1,false,true,2500);modifier(4152,0,true,true,2510,true);modifier(4152,0,true,false,2520,true);modifier(4155,1,false,false,2530);require(triggered==3,"Native Mac Control codes did not trigger chord");chord.cancel();
+    modifier(29,1,false,true,2600);modifier(42,0,true,true,2610,true);chord.cancel();modifier(29,1,false,false,2620,true);modifier(42,0,true,false,2630);require(triggered==3,"Cancelled chord fired on release");
+    ChordTrigger left;left.side=1;left.key(97,2,false,true,false,false);left.key(42,0,true,true,false,true);left.key(97,2,false,false,true,true);require(!left.key(42,0,true,false,true,false),"Wrong Control side triggered");
     puts("PASS: native session, Escape/loading, releases, modifier passthrough, window changes, mixed DPI and negative origins");return 0;
 }catch(const std::exception &e){fprintf(stderr,"FAIL: %s\n",e.what());return 1;}}

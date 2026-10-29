@@ -2,12 +2,15 @@
 #pragma once
 #include "native.h"
 #include "../../native/kwin/tap_detector.h"
+#include "../../native/kwin/chord_trigger.h"
 #include <QSet>
 #include "../../native/kwin/hint_shift.h"
 #include "../../native/kwin/held_scroll.h"
 #include <QHash>
 class InputSession {
     TapDetector taps;
+    ChordTrigger chordTrigger;
+    bool useChord=false;
     HintShift hintShift;
     HeldScroll scrollRepeat;
     QHash<unsigned,QString> heldLetters;

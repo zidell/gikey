@@ -94,12 +94,18 @@ inline bool supportedWebBrowser(const QJsonObject &window){
 }
 inline bool webTextFocus(const QString &role,bool editable){return editable||QStringList{"entry","password text","combo box","spin button"}.contains(role);}
 inline bool webBodyFocus(const QString &role){
-    return QStringList{"document web","link","paragraph","static","text","section","heading","image","push button","push button menu","button","toggle button","check box","radio button","page tab","slider"}.contains(role);
+    return QStringList{"document web","link","paragraph","static","text","section","heading","image","push button","push button menu","button","toggle button","check box","radio button","page tab","slider","panel","grouping","list","list item","table","table row","table cell","article","caption","label","embedded"}.contains(role);
 }
 inline bool webPageUrl(const QString &value){auto url=QUrl(value);return url.isValid()&&QStringList{"http","https","file"}.contains(url.scheme().toLower());}
 inline bool webContextSafe(const QJsonObject &context,const QRectF &client){
     auto coordinates=context["viewport"].toArray();auto box=coordinates.size()==4?QRectF(coordinates[0].toDouble(),coordinates[1].toDouble(),coordinates[2].toDouble(),coordinates[3].toDouble()):QRectF();auto point=context["scrollPoint"].toArray();
     return point.size()==2&&box.contains(QPointF(point[0].toDouble(),point[1].toDouble()))&&context["safe"].toBool()&&!context["focus"].toString().isEmpty()&&!context["document"].toString().isEmpty()&&!box.isEmpty()&&client.contains(box)&&box.width()>=100&&box.height()>=100;
+}
+// A transient accessibility update is not evidence that the user left the
+// document. Retain only the short-lived capture lease; every action still
+// requires a fresh body/input classification before execution or text replay.
+inline bool transientWebContext(const QJsonObject &context){
+    return !context["textInput"].toBool()&&(context.contains("error")||QStringList{"focus-changing","hidden-node","scroll-target-changing"}.contains(context["reason"].toString()));
 }
 inline bool sameWebContext(const QJsonObject &a,const QJsonObject &b){
     return a["safe"].toBool()&&b["safe"].toBool()&&a["focus"]==b["focus"]&&a["document"]==b["document"]&&a["viewport"]==b["viewport"]&&a["scrollPoint"]==b["scrollPoint"];

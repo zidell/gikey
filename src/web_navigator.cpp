@@ -49,7 +49,7 @@ void WebNavigator::receive(){
         if(result["ready"].toBool()){ready=true;continue;}
         if(!waiting||result["request_id"].toString()!=requestId)continue;
         waiting=false;
-        auto state=result["error"].toString(result["textInput"].toBool()?"text-input":result["safe"].toBool()?"body":"unavailable");
+        auto state=result["error"].toString(result["textInput"].toBool()?"text-input":result["safe"].toBool()?"body":result["reason"].toString("unavailable"));
         if(state!=lastContextState){lastContextState=state;logEvent("web.context",{{"state",state},{"window",logWindow(requestWindow)}},"debug");}
         try{
             if(verifying){
@@ -66,6 +66,12 @@ void WebNavigator::receive(){
                 }else disarm(true,text);
             }else if(!pendingKey.isEmpty())send(true);
             else if(elapsed.elapsed()<=500&&!hintsActive()&&!QApplication::activeModalWidget()&&sameWindow(requestWindow,backend.snapshot())&&webContextSafe(result,rectFromJson(requestWindow["clientBox"]))){armedWindow=requestWindow;armedContext=result;backend.setWebContext(armedWindow,armedContext);}
+            else if(elapsed.elapsed()<=500&&!hintsActive()&&!QApplication::activeModalWidget()&&sameWindow(armedWindow,requestWindow)&&sameWindow(requestWindow,backend.snapshot())&&armedContext["safe"].toBool()&&transientWebContext(result)){
+                // AJAX can replace the focused node between polls. Stop motion
+                // without turning the next owned command into a site hotkey.
+                // Native adapters keep their original lease expiry unchanged.
+                backend.setWebContext({},{{"suspend",true}});
+            }
             else disarm(true,elapsed.elapsed()<=500&&sameWindow(requestWindow,backend.snapshot())&&result["textInput"].toBool());
         }catch(const std::exception &e){logEvent("web.reply_failed",{{"error",QString::fromUtf8(e.what())}},"debug");failed();}
     }

@@ -20,6 +20,7 @@
 #include <wayland_server.h>
 #include <linux/input-event-codes.h>
 #include "tap_detector.h"
+#include "chord_trigger.h"
 #include "hint_shift.h"
 #include "held_scroll.h"
 #include "../../src/platform/scroll_policy.h"
@@ -30,6 +31,8 @@ class GikeyInputAdapter : public QObject, public InputEventFilter {
     Q_CLASSINFO("D-Bus Interface", "org.gikey.Input")
     QElapsedTimer clock, lease;
     TapDetector taps;
+    ChordTrigger chordTrigger;
+    bool useChord=false;
     HintShift hintShift;
     HeldScroll webRepeat,scrollRepeat;
     ScrollPolicy webMotion;
@@ -86,7 +89,8 @@ class GikeyInputAdapter : public QObject, public InputEventFilter {
     }
     QString identity() const {auto w=window();w.remove("title");return QString::fromUtf8(QJsonDocument(w).toJson(QJsonDocument::Compact));}
     void clearWeb(bool stopHold=true){smoothUntil=0;webMotion.reset();webLease.invalidate();webContext={};webExpected.clear();pendingCommand.clear();webActionInFlight=false;if(stopHold){webRepeat.reset();webHoldExpected.clear();queuedWebKeys.clear();queuedExpected.clear();}}
-    void cancel(QString reason=""){clearWeb();scrollRepeat.reset();hintShift.reset();if(mode){diagnostic("input.cancel",{{"reason",reason},{"previous_mode",mode}});mode=0;events=QJsonArray{QJsonObject{{"type","cancel"}}};Q_EMIT Event("cancel",reason);}expected.clear();taps.reset();}
+    void pauseWeb(){smoothUntil=0;webMotion.reset();webRepeat.reset();webHoldExpected.clear();pendingCommand.clear();webActionInFlight=false;queuedWebKeys.clear();queuedExpected.clear();}
+    void cancel(QString reason=""){clearWeb();scrollRepeat.reset();hintShift.reset();if(mode){diagnostic("input.cancel",{{"reason",reason},{"previous_mode",mode}});mode=0;events=QJsonArray{QJsonObject{{"type","cancel"}}};Q_EMIT Event("cancel",reason);}expected.clear();taps.reset();chordTrigger.reset();}
     void smoothScroll(){
         auto time=clock.elapsed();
         if(!smoothUntil)return;
@@ -214,7 +218,7 @@ public:
         bool otherHeld=false;
         for(auto k:input()->keyboard()->pressedKeys())if(k!=scan)otherHeld=true;
         auto held=taps.pressedAt>=0?clock.elapsed()-taps.pressedAt:-1;auto gap=clock.elapsed()-taps.last;bool chord=taps.chord;
-        bool triggered=taps.key(scan,down,up,otherHeld,clock.elapsed());
+        bool triggered=useChord?chordTrigger.key(scan,scan==KEY_LEFTCTRL?1:scan==KEY_RIGHTCTRL?2:0,scan==KEY_LEFTSHIFT||scan==KEY_RIGHTSHIFT,down,up,otherHeld):taps.key(scan,down,up,otherHeld,clock.elapsed());
         if((scan==KEY_LEFTCTRL||scan==KEY_RIGHTCTRL)&&(down||up))diagnostic("trigger.modifier",{{"scan",int(scan)},{"down",down},{"up",up},{"other_held",otherHeld},{"chord",chord},{"held_ms",held},{"gap_ms",gap},{"tap_limit_ms",taps.interval},{"hold_limit_ms",taps.hold},{"accepted",triggered}});
         if(triggered){
             expected=identity();
@@ -223,9 +227,9 @@ public:
         }
         return false; // Preserve every Ctrl press/release and every ordinary chord.
     }
-    bool pointerMotion(PointerMotionEvent *) override {if(!injecting){clearWeb();if(mode)cancel("pointer-motion");}return false;}
-    bool pointerButton(PointerButtonEvent *) override {if(!injecting){taps.reset();cancel("pointer-button");}return false;}
-    bool pointerAxis(PointerAxisEvent *) override {if(!injecting){taps.reset();cancel("pointer-scroll");}return false;}
+    bool pointerMotion(PointerMotionEvent *) override {if(!injecting){if(mode)cancel("pointer-motion");else pauseWeb();}return false;}
+    bool pointerButton(PointerButtonEvent *) override {if(!injecting){taps.reset();chordTrigger.reset();if(mode)cancel("pointer-button");else pauseWeb();}return false;}
+    bool pointerAxis(PointerAxisEvent *) override {if(!injecting){taps.reset();chordTrigger.reset();if(mode)cancel("pointer-scroll");else pauseWeb();}return false;}
     bool touchDown(TouchDownEvent *) override {cancel("touch");return false;}
 Q_SIGNALS:
     void Event(QString type,QString key);
@@ -236,12 +240,14 @@ public Q_SLOTS:
     bool Configure(int tapMs,int holdMs,QString ctrlSide,QString upKey,QString downKey,QString webBindings){
         if(tapMs<100||tapMs>1000||holdMs<50||holdMs>1000)return false;
         auto bindings=QJsonDocument::fromJson(webBindings.toUtf8()).object();
+        auto trigger=bindings["trigger"].toString("double_ctrl");if(trigger!="double_ctrl"&&trigger!="ctrl_shift")return false;
+        useChord=trigger=="ctrl_shift";
         auto up=bindings["up"].toString(),down=bindings["down"].toString(),close=bindings["close"].toString(),back=bindings["back"].toString();
         auto prev=bindings["prev_tab"].toString(),next=bindings["next_tab"].toString(),reopen=bindings["reopen_tab"].toString(),reload=bindings["reload"].toString();
         if(!validWebBindings(up,down,close,back,prev,next,reopen,reload))return false;
         webUp=up;webDown=down;webClose=close;webBack=back;webPrevTab=prev;webNextTab=next;webReopen=reopen;webReload=reload;
         scrollUp=upKey;scrollDown=downKey;taps.interval=tapMs;taps.hold=holdMs;taps.side=ctrlSide=="left"?1:ctrlSide=="right"?2:0;
-        taps.reset();enabled=true;lease.start();diagnostic("input.configured",{{"tap_ms",tapMs},{"hold_ms",holdMs},{"side",ctrlSide}});return true;
+        chordTrigger.side=taps.side;chordTrigger.reset();taps.reset();enabled=true;lease.start();diagnostic("input.configured",{{"tap_ms",tapMs},{"hold_ms",holdMs},{"side",ctrlSide}});return true;
     }
     QString Poll(){lease.restart();auto result=events;events=QJsonArray{};return QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Compact));}
     QString Snapshot(){return QString::fromUtf8(QJsonDocument(window()).toJson(QJsonDocument::Compact));}
@@ -252,6 +258,7 @@ public Q_SLOTS:
         auto w=QJsonDocument::fromJson(observation.toUtf8()).object();w.remove("title");
         auto value=QJsonDocument::fromJson(context.toUtf8()).object();
         if(mode||!pendingCommand.key.isEmpty())return false;
+        if(value["suspend"].toBool()){pauseWeb();return true;}
         if(value.contains("stop_hold")){
             bool stop=value["stop_hold"].toBool();bool plain=true;for(auto key:input()->keyboard()->pressedKeys())if(!swallowed.contains(key))plain=false;
             if(stop&&value["replay_text"].toBool()&&plain&&live()){injecting=true;flushQueuedText(true);injecting=false;}

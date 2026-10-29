@@ -1,0 +1,15 @@
+<!doctype html><meta charset="utf-8"><title>Gikey AJAX web mode fixture</title>
+<style>body{font:20px sans-serif;margin:40px}button,input{font:inherit;padding:12px}#status{position:fixed;right:50px;top:40px;background:#ffd;padding:12px}main{min-height:6000px}article{border-top:1px solid #aaa;margin:24px 0;padding:24px}</style>
+<h1>AJAX comments and web shortcut ownership</h1>
+<p id="status" role="status">Site F/D keys: 0</p>
+<button id="more">Load more comments</button>
+<label>Typing must work: <input aria-label="Typing must work"></label>
+<main id="comments"><article>Existing comment</article></main>
+<script>
+let leaks=0;
+function show(){document.querySelector('#status').textContent=`Site F/D keys: ${leaks} | Scroll: ${Math.round(scrollY)}`;}
+addEventListener('scroll',show,{passive:true});
+addEventListener('keydown',event=>{if(!event.target.matches('input,textarea')&&['f','d'].includes(event.key)&&!event.ctrlKey&&!event.altKey&&!event.metaKey){leaks++;show();}});
+show();
+document.querySelector('#more').onclick=event=>{const button=event.currentTarget;button.disabled=true;setTimeout(()=>{const group=document.createElement('div');group.role='group';group.tabIndex=-1;group.innerHTML='<article>Additional AJAX comment. Focus is now on a non-editable group.</article>';document.querySelector('#comments').prepend(group);button.remove();group.focus();},10);};
+</script>

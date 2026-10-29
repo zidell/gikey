@@ -22,7 +22,7 @@ App::App(const Config &config,const QString &file):cfg(config),configPath(file){
 #else
     QPixmap pix(32,32);pix.fill(Qt::transparent);{QPainter p(&pix);p.setPen(Qt::NoPen);p.setBrush(cfg.clickColor);p.drawRoundedRect(QRect(2,4,28,24),5,5);p.setPen(Qt::black);p.setFont(QFont("monospace",14,QFont::Bold));p.drawText(pix.rect(),Qt::AlignCenter,"G");}
 #endif
-    tray.setIcon(QIcon(pix));statusAction=menu.addAction("준비 · "+cfg.triggerLabel+" × 2");statusAction->setEnabled(false);menu.addSeparator();
+    tray.setIcon(QIcon(pix));statusAction=menu.addAction("준비 · "+cfg.triggerText());statusAction->setEnabled(false);menu.addSeparator();
     connect(menu.addAction("설정…"),&QAction::triggered,this,&App::openSettings);
     connect(menu.addAction("권한 확인…"),&QAction::triggered,this,&App::openPermissions);
     connect(menu.addAction("로그 폴더 열기…"),&QAction::triggered,this,[]{QDesktopServices::openUrl(QUrl::fromLocalFile(logDirectory()));});
@@ -108,7 +108,7 @@ void App::receiveBrowser(){
     }
 }
 void App::receiveData(const QJsonObject &data){
-        if(data["ready"].toBool()){workerReady=true;report("준비 · "+cfg.triggerLabel+" 두 번 탭");return;}
+        if(data["ready"].toBool()){workerReady=true;report("준비 · "+cfg.triggerText());return;}
         if(data["stage"]=="browser"&&data["request_id"].toString()==stagedRequestId){
             if(!busy&&!targets.isEmpty()&&!selected&&!data.contains("error")){QVector<Target> controls;for(auto value:data["targets"].toArray()){auto target=Target::fromJson(value.toObject());browserTargetIds.insert(target.id);controls.append(target);}targets=assignWebTargets(targets,controls,cfg.alphabet);draw();}
             stagedRequestId.clear();return;
@@ -140,7 +140,7 @@ void App::key(const QString &k){
     if(k=="toggle-click"){if(!selected){newTab=!newTab;draw();}return;}
     if(selected){
         if(k==cfg.up||k==cfg.down){scrollDirection=k==cfg.up?-1:1;request(selected);}
-        else if(k=="backspace")cancel(cfg.triggerLabel+" 두 번 탭으로 다시 선택하세요");return;
+        else if(k=="backspace")cancel(cfg.triggerText()+"로 다시 선택하세요");return;
     }
     if(k=="backspace")prefix.chop(1);
     else if(cfg.alphabet.contains(k)&&k.size()==1){QString next=prefix+k;bool exists=std::any_of(targets.cbegin(),targets.cend(),[&](auto &t){return t.code.startsWith(next);});if(!exists)return;prefix=next;}
@@ -154,7 +154,7 @@ void App::perform(const Target &t){
         if(scrollDirection){auto p=t.box.center();require(backend->act(p,scrollDirection*cfg.steps),"스크롤 대상 또는 창이 변경되었습니다");}
         logEvent("scroll.mode",{{"request_id",currentRequestId},{"target_id",t.id},{"direction",scrollDirection}});draw();
     }else{
-        for(auto &o:overlays)o->clear();auto p=t.box.center();require(backend->act(p,0,t.role=="terminal pane frame"?false:newTab),"클릭 대상 또는 창이 변경되었습니다");logEvent("action.click_sent",{{"request_id",currentRequestId},{"target_id",t.id}});targets.clear();prefix.clear();newTab=false;report("클릭 완료 · "+cfg.triggerLabel+" 두 번 탭");
+        for(auto &o:overlays)o->clear();auto p=t.box.center();require(backend->act(p,0,t.role=="terminal pane frame"?false:newTab),"클릭 대상 또는 창이 변경되었습니다");logEvent("action.click_sent",{{"request_id",currentRequestId},{"target_id",t.id}});targets.clear();prefix.clear();newTab=false;report("클릭 완료 · "+cfg.triggerText());
     }
 }
 

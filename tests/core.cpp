@@ -60,6 +60,9 @@ int main(int argc,char **argv){
         auto folder=target("folder","tree item","Folder",QRectF(0,0,300,30));auto file=target("file","tree item","File",QRectF(20,32,280,30),{"folder"});
         check(cleanAndAssign({folder,file},"qw").size()==2,"Distinct nested tree items were collapsed");
         auto scroll=outer;scroll.id="scroll";scroll.kind="scroll";check(cleanAndAssign({outer,scroll},"qw").size()==2,"scroll collapsed into click");
+        auto tabLabel=target("tab","page tab","Working",QRectF(0,0,100,30));
+        check(matchesTargetLabel(tabLabel,"Done"),"Dynamic tab title invalidated the same tab");
+        tabLabel.role="button";check(!matchesTargetLabel(tabLabel,"Done"),"Changed button label was accepted");
         puts("PASS: capacity boundaries, stable prefix-free codes, nested dedup and independent close/scroll");
         QRectF viewport(0,100,400,200);
         check(clipToViewport(QRectF(10,90,100,30),viewport)==QRectF(10,100,100,20),"partially visible target not clipped");
@@ -71,6 +74,8 @@ int main(int argc,char **argv){
         puts("PASS: partial/offscreen/nested/empty viewport clipping");
         QTemporaryDir dir;auto path=dir.path()+"/config.toml";auto write=[&](QByteArray s){QFile f(path);check(f.open(QIODevice::WriteOnly|QIODevice::Truncate),"test file failed");f.write(s);f.close();};
         write("");auto defaults=Config::load(path);check(defaults.webAuto&&defaults.tapMs==400&&defaults.steps==10&&defaults.fontSize==10&&defaults.paddingX==4&&defaults.paddingY==4,"Current preferences not used for missing config values");
+        write("trigger='ctrl_shift'\n");auto chordConfig=Config::load(path);check(chordConfig.trigger=="ctrl_shift","Shared chord trigger rejected");
+        saveConfig(path,chordConfig);check(Config::load(path).trigger=="ctrl_shift","Chord trigger save/load changed mode");
         write("trigger='double_ctrl'\nalphabet='qwerasdfzxcv'\n[scroll]\nup='d'\ndown='f'\n[appearance]\nfont_size=10\nmatched_opacity=0.3\n");
         auto config=Config::load(path);check(config.fontSize==10&&config.up=="d"&&config.down=="f","config defaults failed");
         write("[scroll]\nup='a'\ndown='s'\n");auto inherited=Config::load(path);check(inherited.webUp=="a"&&inherited.webDown=="s","Existing scroll preferences not inherited for missing web keys");
