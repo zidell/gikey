@@ -32,7 +32,7 @@ class App:public QObject {
     void sendBrowser(const QJsonObject &request);
     void receiveBrowser();
     void receiveData(const QJsonObject &data);
-    QTimer timeout,heartbeat;
+    QTimer timeout,heartbeat,permissionRetry;
     QSystemTrayIcon tray;
     QMenu menu;
     QAction *statusAction=nullptr;

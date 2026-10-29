@@ -6,6 +6,12 @@
 #include <algorithm>
 #include <cmath>
 #include <toml.hpp>
+unsigned AccessibilityCapabilities::interactionClass() const {
+    return unsigned(invokable)|(unsigned(selectable)<<1)|(unsigned(editable)<<2)|(unsigned(adjustable)<<3)|(unsigned(focusable)<<4);
+}
+bool isClickCandidate(const AccessibilityCapabilities &c){
+    return c.enabled&&c.visible&&(c.invokable||c.selectable||c.editable||c.adjustable);
+}
 Config Config::load(const QString &path){
     auto t=toml::parse_file(path.toStdString());Config c;
     auto text=[&](toml::node_view<toml::node> n,QString def){if(!n)return def;auto v=n.value<std::string>();require(bool(v),"TOML 문자열이 필요합니다");return QString::fromStdString(*v);};

@@ -24,6 +24,13 @@ struct Target {
     QJsonObject json() const;
     static Target fromJson(const QJsonObject &o);
 };
+// Native adapters report interaction capabilities, not application-specific roles.
+struct AccessibilityCapabilities {
+    bool enabled=false,visible=false,invokable=false,selectable=false,editable=false,adjustable=false,focusable=false;
+    bool hasChildren=false,root=false;
+    unsigned interactionClass() const;
+};
+bool isClickCandidate(const AccessibilityCapabilities &capabilities);
 QRectF rectFromJson(const QJsonValue &v);
 QJsonArray rectToJson(const QRectF &r);
 inline bool isItemRole(const QString &role){return role=="table cell"||role=="table row"||role=="list item"||role=="tree item";}

@@ -13,12 +13,16 @@ public:
     ~CFRef(){if(value)CFRelease(value);}
     T get() const{return value;}explicit operator bool() const{return value!=nullptr;}
 };
-inline CFRef<CFTypeRef> axAttribute(AXUIElementRef node,CFStringRef key){
+class AXInvalidElement final : public std::runtime_error {
+public: AXInvalidElement():std::runtime_error("Accessibility 요소가 사라졌습니다"){}
+};
+inline CFRef<CFTypeRef> axAttribute(AXUIElementRef node,CFStringRef key,bool optional=false){
     CFTypeRef value=nullptr;auto error=AXUIElementCopyAttributeValue(node,key,&value);
-    if(error==kAXErrorAttributeUnsupported||error==kAXErrorNoValue)return {};
-    require(error==kAXErrorSuccess,QString("Accessibility 속성 조회 실패: %1").arg(int(error)));return CFRef<CFTypeRef>(value);
+    if(error==kAXErrorInvalidUIElement)throw AXInvalidElement();
+    if(error==kAXErrorAttributeUnsupported||error==kAXErrorNoValue||(optional&&error==kAXErrorFailure))return {};
+    require(error==kAXErrorSuccess,QString("Accessibility %1 속성 조회 실패: %2").arg(QString::fromCFString(key)).arg(int(error)));return CFRef<CFTypeRef>(value);
 }
-inline QString axText(AXUIElementRef node,CFStringRef key){auto value=axAttribute(node,key);if(!value||CFGetTypeID(value.get())!=CFStringGetTypeID())return {};auto s=(CFStringRef)value.get();QByteArray bytes(CFStringGetMaximumSizeForEncoding(CFStringGetLength(s),kCFStringEncodingUTF8)+1,'\0');CFStringGetCString(s,bytes.data(),bytes.size(),kCFStringEncodingUTF8);return QString::fromUtf8(bytes.constData());}
+inline QString axText(AXUIElementRef node,CFStringRef key,bool optional=false){auto value=axAttribute(node,key,optional);if(!value||CFGetTypeID(value.get())!=CFStringGetTypeID())return {};auto s=(CFStringRef)value.get();QByteArray bytes(CFStringGetMaximumSizeForEncoding(CFStringGetLength(s),kCFStringEncodingUTF8)+1,'\0');CFStringGetCString(s,bytes.data(),bytes.size(),kCFStringEncodingUTF8);return QString::fromUtf8(bytes.constData());}
 inline bool axBool(AXUIElementRef node,CFStringRef key,bool fallback){auto value=axAttribute(node,key);return value&&CFGetTypeID(value.get())==CFBooleanGetTypeID()?CFBooleanGetValue((CFBooleanRef)value.get()):fallback;}
 inline QRectF axBounds(AXUIElementRef node){auto p=axAttribute(node,kAXPositionAttribute),s=axAttribute(node,kAXSizeAttribute);if(!p||!s||CFGetTypeID(p.get())!=AXValueGetTypeID()||CFGetTypeID(s.get())!=AXValueGetTypeID())return {};CGPoint position{};CGSize size{};if(!AXValueGetValue((AXValueRef)p.get(),static_cast<AXValueType>(kAXValueCGPointType),&position)||!AXValueGetValue((AXValueRef)s.get(),static_cast<AXValueType>(kAXValueCGSizeType),&size))return {};return {position.x,position.y,size.width,size.height};}
 inline CFRef<AXUIElementRef> axFocusedWindow(pid_t pid){CFRef<AXUIElementRef> app(AXUIElementCreateApplication(pid));AXUIElementSetMessagingTimeout(app.get(),.12f);auto window=axAttribute(app.get(),kAXFocusedWindowAttribute);require(window&&CFGetTypeID(window.get())==AXUIElementGetTypeID(),"활성 창의 Accessibility 정보를 찾지 못했습니다");return CFRef<AXUIElementRef>((AXUIElementRef)CFRetain(window.get()));}
@@ -30,4 +34,4 @@ inline CFRef<AXUIElementRef> axContentRoot(AXUIElementRef window){
     }
     return CFRef<AXUIElementRef>((AXUIElementRef)CFRetain(window));
 }
-inline QString axName(AXUIElementRef node){auto name=axText(node,kAXTitleAttribute);if(name.isEmpty())name=axText(node,kAXDescriptionAttribute);return name;}
+inline QString axName(AXUIElementRef node){auto name=axText(node,kAXTitleAttribute,true);if(name.isEmpty())name=axText(node,kAXDescriptionAttribute,true);return name;}

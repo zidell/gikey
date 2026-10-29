@@ -24,6 +24,21 @@ int main(int argc,char **argv){
         d.reset();d.key(29,true,false,true,0);check(!d.key(29,false,true,false,40)&&!tap(29,100),"held key triggered");
         d.reset();d.side=2;check(!tap(29,0)&&!tap(29,120)&&!tap(97,240)&&tap(97,360),"side restriction failed");
         puts("PASS: double Ctrl timing, chords, repeats, held keys, side restriction");
+        AccessibilityCapabilities custom;custom.enabled=custom.visible=true;custom.invokable=true;
+        check(isClickCandidate(custom),"Custom-role element with a primary action was omitted");
+        auto disabled=custom;disabled.enabled=false;check(!isClickCandidate(disabled),"Disabled action became a hint");
+        auto hidden=custom;hidden.visible=false;check(!isClickCandidate(hidden),"Hidden action became a hint");
+        AccessibilityCapabilities item;item.enabled=item.visible=true;item.selectable=true;
+        check(isClickCandidate(item),"Selectable item without a button role was omitted");
+        auto editable=item;editable.selectable=false;editable.editable=true;check(isClickCandidate(editable),"Editable element without an action was omitted");
+        check(item.interactionClass()!=editable.interactionClass(),"Changed interaction capability could pass validation");
+        AccessibilityCapabilities focus;focus.enabled=focus.visible=focus.focusable=true;
+        check(!isClickCandidate(focus),"Focus support alone made static content clickable");
+        focus.hasChildren=true;check(!isClickCandidate(focus),"Focusable structural container became a click hint");
+        focus.hasChildren=false;focus.root=true;check(!isClickCandidate(focus),"Focusable root window became a click hint");
+        auto actionableContainer=custom;actionableContainer.hasChildren=true;check(isClickCandidate(actionableContainer),"Container's explicit action was lost");
+        AccessibilityCapabilities label;label.enabled=label.visible=true;check(!isClickCandidate(label),"Read-only static label became a click hint");
+        puts("PASS: role-independent actions, selection, editing and focus-only/structural/static exclusions");
         for(int count:{0,1,12,13,144,145,1728}){
             QVector<Target> input;for(int i=0;i<count;++i)input.append(target(QString::number(i),"button",QString::number(i),QRectF(i*20,0,10,10)));
             auto output=cleanAndAssign(input,"qwerasdfzxcv");check(output.size()==count,"candidate count changed");QSet<QString> codes;QSet<int> lengths;

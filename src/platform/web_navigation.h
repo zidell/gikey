@@ -24,7 +24,18 @@ inline WebKeyAction webKeyAction(const QString &key,const QString &up="d",const 
 inline bool webScrollKey(const QString &key,const QString &up="d",const QString &down="f",const QString &close="x",const QString &back="q",const QString &prevTab="w",const QString &nextTab="e",const QString &reopen="t",const QString &reload="r"){
     auto action=webKeyAction(key,up,down,close,back,prevTab,nextTab,reopen,reload);return action==WebKeyAction::Up||action==WebKeyAction::Down;
 }
-struct WebShortcut { QString key;bool control=false,shift=false,alt=false; };
+struct WebShortcut { QString key;bool control=false,shift=false,alt=false,command=false; };
+inline WebShortcut macWebShortcut(WebKeyAction action){
+    switch(action){
+    case WebKeyAction::Close:return {"w",false,false,false,true};
+    case WebKeyAction::Back:return {"[",false,false,false,true};
+    case WebKeyAction::PrevTab:return {"tab",true,true,false,false};
+    case WebKeyAction::NextTab:return {"tab",true,false,false,false};
+    case WebKeyAction::Reopen:return {"t",false,true,false,true};
+    case WebKeyAction::Reload:return {"r",false,false,false,true};
+    default:return {};
+    }
+}
 inline WebShortcut linuxWebShortcut(WebKeyAction action){
     switch(action){
     case WebKeyAction::Close:return {"w",true,false,false};
@@ -75,6 +86,8 @@ public:
 inline bool supportedWebBrowser(const QJsonObject &window){
 #ifdef Q_OS_LINUX
     return QStringList{"google-chrome","google-chrome-stable","chromium","chromium-browser"}.contains(window["app"].toString().toLower());
+#elif defined(Q_OS_MACOS)
+    return QStringList{"com.google.chrome","org.chromium.chromium"}.contains(window["app"].toString().toLower());
 #else
     return false;
 #endif

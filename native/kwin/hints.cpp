@@ -223,7 +223,7 @@ public:
         }
         return false; // Preserve every Ctrl press/release and every ordinary chord.
     }
-    bool pointerMotion(PointerMotionEvent *) override {if(!injecting&&mode)cancel("pointer-motion");return false;}
+    bool pointerMotion(PointerMotionEvent *) override {if(!injecting){clearWeb();if(mode)cancel("pointer-motion");}return false;}
     bool pointerButton(PointerButtonEvent *) override {if(!injecting){taps.reset();cancel("pointer-button");}return false;}
     bool pointerAxis(PointerAxisEvent *) override {if(!injecting){taps.reset();cancel("pointer-scroll");}return false;}
     bool touchDown(TouchDownEvent *) override {cancel("touch");return false;}
@@ -258,6 +258,7 @@ public Q_SLOTS:
             clearWeb(stop);return true;
         }
         if(!live()||QString::fromUtf8(QJsonDocument(w).toJson(QJsonDocument::Compact))!=identity()||!supportedWebBrowser(w)||!webContextSafe(value,QRectF(currentWindow()->clientGeometry()))){clearWeb();return false;}
+        if(webMotion.code()&&(webContext["focus"]!=value["focus"]||webContext["document"]!=value["document"]||webContext["viewport"]!=value["viewport"]||webContext["scrollPoint"]!=value["scrollPoint"])){webRepeat.reset();webMotion.reset();smoothUntil=0;}
         webExpected=identity();webContext=value;webActionInFlight=false;webLease.restart();
         if(!queuedWebKeys.isEmpty()){
             injecting=true;flushQueuedText(false);injecting=false;

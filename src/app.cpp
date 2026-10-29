@@ -15,7 +15,13 @@
 static volatile std::sig_atomic_t stopRequested=0;
 static void stopSignal(int){stopRequested=1;}
 App::App(const Config &config,const QString &file):cfg(config),configPath(file){
+#ifdef Q_OS_MACOS
+    // Menu-bar icons use 18 logical points; keep a sharp 2x image and fill the
+    // available height instead of shrinking the glyph with transparent padding.
+    QPixmap pix(36,36);pix.setDevicePixelRatio(2);pix.fill(Qt::transparent);{QPainter p(&pix);p.setRenderHint(QPainter::Antialiasing);p.setPen(Qt::NoPen);p.setBrush(cfg.clickColor);p.drawRoundedRect(QRectF(0,0,18,18),4,4);p.setPen(Qt::black);QFont font("monospace");font.setPixelSize(13);font.setBold(true);p.setFont(font);p.drawText(QRectF(0,0,18,18),Qt::AlignCenter,"G");}
+#else
     QPixmap pix(32,32);pix.fill(Qt::transparent);{QPainter p(&pix);p.setPen(Qt::NoPen);p.setBrush(cfg.clickColor);p.drawRoundedRect(QRect(2,4,28,24),5,5);p.setPen(Qt::black);p.setFont(QFont("monospace",14,QFont::Bold));p.drawText(pix.rect(),Qt::AlignCenter,"G");}
+#endif
     tray.setIcon(QIcon(pix));statusAction=menu.addAction("준비 · "+cfg.triggerLabel+" × 2");statusAction->setEnabled(false);menu.addSeparator();
     connect(menu.addAction("설정…"),&QAction::triggered,this,&App::openSettings);
     connect(menu.addAction("권한 확인…"),&QAction::triggered,this,&App::openPermissions);
@@ -39,11 +45,18 @@ App::App(const Config &config,const QString &file):cfg(config),configPath(file){
         if(stopRequested){qApp->quit();return;}
         try{if(backend)backend->heartbeat();}catch(const std::exception &e){report(QString::fromUtf8(e.what()));qApp->quit();}
     });heartbeat.start(250);
+    permissionRetry.setInterval(1500);
+    connect(&permissionRetry,&QTimer::timeout,this,[this]{
+        if(backend){permissionRetry.stop();return;}
+        if(!QApplication::activeModalWidget()&&permissionsReady()){
+            permissionRetry.stop();initializeBackend();
+        }
+    });
     std::signal(SIGINT,stopSignal);std::signal(SIGTERM,stopSignal);report("시작하는 중…");
-    QTimer::singleShot(0,this,[this]{if(!permissionsReady()){report("권한 승인 필요 · 트레이의 권한 확인 메뉴");if(!showPermissionGuide())return;}initializeBackend();});
+    QTimer::singleShot(0,this,[this]{if(!permissionsReady()){report("권한 승인 필요 · 트레이의 권한 확인 메뉴");if(!showPermissionGuide()){permissionRetry.start();return;}}initializeBackend();});
 }
 App::~App(){
-    logEvent("app.stopping");closing=true;heartbeat.stop();timeout.stop();disconnect(backend.get(),nullptr,this,nullptr);
+    logEvent("app.stopping");closing=true;heartbeat.stop();timeout.stop();permissionRetry.stop();disconnect(backend.get(),nullptr,this,nullptr);
     browserWorker.blockSignals(true);browserWorker.kill();browserWorker.waitForFinished(1000);worker.blockSignals(true);worker.kill();worker.waitForFinished(1000);webNavigator.reset();backend.reset();
 }
 void App::report(const QString &s){logEvent("app.status",{{"message",s}});auto b=s.toUtf8();fprintf(stdout,"%s\n",b.constData());fflush(stdout);if(statusAction)statusAction->setText(s);tray.setToolTip("Gikey · "+s);}
@@ -146,6 +159,7 @@ void App::perform(const Target &t){
 }
 
 void App::initializeBackend(){
+    permissionRetry.stop();
     if(backend)return;
     try{
         logEvent("backend.starting");backend=std::make_unique<Backend>(cfg);connect(backend.get(),&Backend::inputEvent,this,&App::inputEvent);
@@ -164,7 +178,7 @@ void App::openSettings(){
     catch(const std::exception &e){QMessageBox::warning(nullptr,"Gikey 설정",QString::fromUtf8(e.what()));}
 }
 void App::openPermissions(){
-    try{cancel();if(showPermissionGuide()&&!backend)initializeBackend();}
+    try{cancel();permissionRetry.stop();if(showPermissionGuide()){if(!backend)initializeBackend();}else if(!backend)permissionRetry.start();}
     catch(const std::exception &e){QMessageBox::warning(nullptr,"Gikey 권한",QString::fromUtf8(e.what()));}
 }
 
