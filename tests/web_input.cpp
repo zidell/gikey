@@ -63,5 +63,29 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     arm(3100);s.suspend();key(3,"f",true,3110);key(3,"f",false,3111);auto texts=replayed.size();
     require(s.execute("f",5,true,false,editor,3120)&&replayed.size()==texts+1&&replayed.last()=="f","Clicking an editor failed to replay typing after recheck");s.cancel();
     arm(3200);s.suspend();s.setContext({},{{"suspend",true}},3700);require(!key(3,"f",true,3801),"Repeated suspension extended stale capture authority");key(3,"f",false,3802);
+    // Exercise a whole burst, not just a single direction change: callbacks
+    // arrive late while many short presses are already owned and queued.
+    for(int delay:{16,80,240}){
+        Config stressCfg=cfg;stressCfg.steps=5;WebInputSession stress(stressCfg);
+        struct Reply {QString key;qint64 due;};QVector<Reply> replies;
+        qint64 time=10000;int positive=0,negative=0;
+        stress.window=[&]{return w;};
+        stress.emitKey=[&](QString k){replies.append({k,time+delay});};
+        stress.replay=[](const QString &,const QJsonObject &){return false;};
+        stress.scroll=[&](const QPointF &,int amount,const QJsonObject &,bool){if(amount>0)positive+=amount;else negative-=amount;return true;};
+        stress.setContext(w,body,time);
+        for(;time<=22000;time+=8){
+            auto elapsed=time-10000;
+            if(elapsed<24*80&&(elapsed%80==0||elapsed%80==32)){
+                int tap=elapsed/80;NativeKey e;e.code=tap%2?2:3;e.letter=tap%2?"d":"f";e.down=elapsed%80==0;e.up=!e.down;
+                require(stress.key(e,time,true,false),"Alternating burst leaked an owned key");
+            }
+            if(!replies.isEmpty()&&replies.first().due<=time){
+                auto reply=replies.takeFirst();require(stress.execute(reply.key,5,false,false,body,time),"Delayed burst validation rejected");stress.setContext(w,body,time);
+            }else if(replies.isEmpty()&&elapsed%200==0)stress.setContext(w,body,time);
+            stress.tick(time,true,false);
+        }
+        require(std::abs(positive-12*5*48)<=1&&std::abs(negative-12*5*48)<=1,"Alternating rapid taps lost or duplicated configured distance");
+    }
     puts("PASS: Mac web ownership, tap/hold/reversal/release, editor replay, queues, modifiers, leases, hints and window boundaries");return 0;
 }catch(const std::exception &e){fprintf(stderr,"FAIL: %s\n",e.what());return 1;}}

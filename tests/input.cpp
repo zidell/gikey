@@ -53,5 +53,15 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     modifier(4155,1,false,true,2500);modifier(4152,0,true,true,2510,true);modifier(4152,0,true,false,2520,true);modifier(4155,1,false,false,2530);require(triggered==3,"Native Mac Control codes did not trigger chord");chord.cancel();
     modifier(29,1,false,true,2600);modifier(42,0,true,true,2610,true);chord.cancel();modifier(29,1,false,false,2620,true);modifier(42,0,true,false,2630);require(triggered==3,"Cancelled chord fired on release");
     ChordTrigger left;left.side=1;left.key(97,2,false,true,false,false);left.key(42,0,true,true,false,true);left.key(97,2,false,false,true,true);require(!left.key(42,0,true,false,true,false),"Wrong Control side triggered");
+    Config capsCfg;capsCfg.trigger="ctrl_capslock";InputSession capsSession(capsCfg);int capsTriggers=0;
+    capsSession.window=[&]{return w;};capsSession.emitEvent=[&](QString type,QString){if(type=="trigger")++capsTriggers;};
+    auto capsKey=[&](unsigned code,int controlSide,bool caps,bool shift,bool down,qint64 time,bool other=false){NativeKey e;e.code=code;e.controlSide=controlSide;e.capsLock=caps;e.shift=shift;e.down=down;e.up=!down;e.otherHeld=other;require(!capsSession.key(e,time),"Caps trigger consumed native lock/modifier event");};
+    capsKey(58,0,true,false,true,3000);capsKey(29,1,false,false,true,3010,true);capsKey(58,0,true,false,false,3020,true);
+    require(capsTriggers==0,"Caps+Ctrl triggered before both keys were released");capsKey(29,1,false,false,false,3030);require(capsTriggers==1,"Caps-first chord failed");capsSession.cancel();
+    capsKey(97,2,false,false,true,3100);capsKey(58,0,true,false,true,3110,true);capsKey(97,2,false,false,false,3120,true);capsKey(58,0,true,false,false,3130);require(capsTriggers==2,"Control-first/right-side Caps chord failed");capsSession.cancel();
+    capsKey(58,0,true,false,true,3200);capsKey(58,0,true,false,false,3210);capsKey(29,1,false,false,true,3220);capsKey(29,1,false,false,false,3230);require(capsTriggers==2,"Lock state was mistaken for a physically held Caps key");
+    capsKey(29,1,false,false,true,3300);capsKey(42,0,false,true,true,3310,true);capsKey(42,0,false,true,false,3320,true);capsKey(29,1,false,false,false,3330);require(capsTriggers==2,"Shift still triggered Caps-only mode");
+    capsKey(29,1,false,false,true,3400);capsKey(58,0,true,false,true,3410,true);capsKey(30,0,false,false,true,3420,true);capsKey(30,0,false,false,false,3430,true);capsKey(29,1,false,false,false,3440,true);capsKey(58,0,true,false,false,3450);require(capsTriggers==2,"Extra key in Caps+Ctrl chord triggered hints");
+    capsKey(4153,0,true,false,true,3500);capsKey(4155,1,false,false,true,3510,true);capsKey(4155,1,false,false,false,3520,true);capsKey(4153,0,true,false,false,3530);require(capsTriggers==3,"Physical macOS Caps code failed");capsSession.cancel();
     puts("PASS: native session, Escape/loading, releases, modifier passthrough, window changes, mixed DPI and negative origins");return 0;
 }catch(const std::exception &e){fprintf(stderr,"FAIL: %s\n",e.what());return 1;}}

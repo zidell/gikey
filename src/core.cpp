@@ -26,16 +26,16 @@ Config Config::load(const QString &path){
     // Top-level trigger remains a Linux/Windows-compatible default for existing
     // configs; the macOS default is always Cmd unless explicitly overridden here.
     QString globalTrigger=text(t["trigger"],"double_ctrl");
-    require(globalTrigger=="double_ctrl"||globalTrigger=="double_cmd"||globalTrigger=="ctrl_shift","trigger 값 오류");
+    require(globalTrigger=="double_ctrl"||globalTrigger=="double_cmd"||(globalTrigger=="ctrl_shift"||globalTrigger=="ctrl_capslock"),"trigger 값 오류");
     auto platformTrigger=t["platform"][platform.toStdString()]["trigger"];
     QString trigger=text(platformTrigger,
 #ifdef Q_OS_MACOS
-                         globalTrigger=="ctrl_shift"?globalTrigger:expectedTrigger
+                         (globalTrigger=="ctrl_shift"||globalTrigger=="ctrl_capslock")?globalTrigger:expectedTrigger
 #else
                          text(t["trigger"],expectedTrigger)
 #endif
     );
-    require(trigger==expectedTrigger||trigger=="ctrl_shift","이 OS의 trigger는 "+expectedTrigger+" 또는 ctrl_shift이어야 합니다");
+    require(trigger==expectedTrigger||trigger=="ctrl_shift"||trigger=="ctrl_capslock","이 OS의 trigger는 "+expectedTrigger+" 또는 ctrl_shift/ctrl_capslock이어야 합니다");
     c.trigger=trigger;
     if(auto n=t["web"]["auto_navigation"]){require(n.is_boolean(),"web.auto_navigation은 참/거짓이어야 합니다");auto v=n.value<bool>();c.webAuto=*v;}
     c.alphabet=text(t["alphabet"],c.alphabet).toLower();QSet<QChar> chars;

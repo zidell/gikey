@@ -1,0 +1,22 @@
+<!doctype html><meta charset="utf-8"><title>Gikey scroll regression</title>
+<style>
+body{margin:0;font:18px sans-serif;background:repeating-linear-gradient(white 0px,white 199px,#b7d9f5 200px,#b7d9f5 201px)}
+#status{position:fixed;inset:0 0 auto 0;background:#15304a;color:white;padding:16px;z-index:100;line-height:1.7;min-height:100px}
+#controls{position:fixed;left:30px;top:160px;z-index:100;background:#eee;padding:12px}button,input{font:inherit;padding:8px}
+main{height:26000px;padding:350px 50px}#nested{position:fixed;right:40px;top:260px;width:300px;height:330px;overflow:auto;border:3px solid #999;background:#ffe}#nested p{height:6000px}
+</style>
+<div id="status" role="status"></div>
+<div id="controls"><button id="reset">Reset metrics</button> <button id="ajax">AJAX replace focus</button> <label>Typing: <input aria-label="Typing test" size="10"></label></div>
+<main><h1>Scroll regression: page + nested container + editable focus</h1></main><aside id="nested"><p>Nested scroll container</p></aside>
+<script>
+history.scrollRestoration='manual';
+let count=0,sum=0,positive=0,negative=0,leaks=0,moves=0,first=-1,last=-1,trace=[];
+const status=document.querySelector('#status'),nested=document.querySelector('#nested');
+function show(){status.textContent=`PAGE ${Math.round(scrollY)} | NESTED ${Math.round(nested.scrollTop)} | WHEELS ${count} | SUM ${Math.round(sum*10)/10} | POS ${Math.round(positive)} | NEG ${Math.round(negative)} | LEAKS ${leaks} | MOVES ${moves} | DURATION ${first<0?0:Math.round(last-first)}ms | LAST ${trace.join(', ')}`;}
+addEventListener('wheel',e=>{const t=performance.now();if(first<0)first=t;last=t;count++;sum+=e.deltaY;if(e.deltaY>0)positive+=e.deltaY;else negative+=e.deltaY;trace.push(`${e.deltaY.toFixed(1)}/${e.deltaMode}`);trace=trace.slice(-8);show();},{passive:true});
+addEventListener('mousemove',()=>{moves++;show();},{passive:true});addEventListener('scroll',show,{passive:true});nested.addEventListener('scroll',show,{passive:true});
+addEventListener('keydown',e=>{if(!e.target.matches('input,textarea')&&['f','d'].includes(e.key)&&!e.ctrlKey&&!e.altKey&&!e.metaKey){leaks++;show();}});
+document.querySelector('#reset').onclick=()=>{count=sum=positive=negative=leaks=moves=0;first=last=-1;trace=[];show();};
+document.querySelector('#ajax').onclick=()=>{setTimeout(()=>{const old=document.querySelector('#ajax-group');old?.remove();const group=document.createElement('div');group.id='ajax-group';group.role='group';group.tabIndex=-1;group.textContent='AJAX noneditable focus';document.querySelector('#controls').append(group);group.focus();},10);};
+addEventListener('load',()=>{scrollTo(0,9000);show();});show();
+</script>

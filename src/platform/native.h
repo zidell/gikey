@@ -8,7 +8,7 @@ class QWidget;
 struct NativeKey {
     int controlSide=0; // Physical Control: 0=not Control, 1=left, 2=right.
     unsigned code=0; // Primary modifier is normalized to 29(left) / 97(right).
-    bool down=false,up=false,repeat=false,otherHeld=false,escape=false,backspace=false,shift=false,modified=false;
+    bool down=false,up=false,repeat=false,otherHeld=false,escape=false,backspace=false,shift=false,capsLock=false,modified=false;
     QString letter;
 };
 class NativePlatform {
@@ -16,6 +16,7 @@ public:
     std::function<bool(const NativeKey &)> onKey;
     std::function<void()> onActivity;
     virtual ~NativePlatform()=default;
+    virtual void setCapsTriggerEnabled(bool){}
     virtual void start()=0;
     virtual QJsonObject snapshot()=0;
     virtual bool actuate(const QPointF &point,int wheel,const QJsonObject &expected,bool newTab=false)=0;

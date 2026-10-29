@@ -10,7 +10,7 @@
 class InputSession {
     TapDetector taps;
     ChordTrigger chordTrigger;
-    bool useChord=false;
+    bool useChord=false,capsChord=false;
     HintShift hintShift;
     HeldScroll scrollRepeat;
     QHash<unsigned,QString> heldLetters;

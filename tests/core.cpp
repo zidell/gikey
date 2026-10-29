@@ -76,6 +76,7 @@ int main(int argc,char **argv){
         write("");auto defaults=Config::load(path);check(defaults.webAuto&&defaults.tapMs==400&&defaults.steps==10&&defaults.fontSize==10&&defaults.paddingX==4&&defaults.paddingY==4,"Current preferences not used for missing config values");
         write("trigger='ctrl_shift'\n");auto chordConfig=Config::load(path);check(chordConfig.trigger=="ctrl_shift","Shared chord trigger rejected");
         saveConfig(path,chordConfig);check(Config::load(path).trigger=="ctrl_shift","Chord trigger save/load changed mode");
+        write("trigger='ctrl_capslock'\n");auto capsConfig=Config::load(path);check(capsConfig.trigger=="ctrl_capslock","Caps+Ctrl trigger rejected");saveConfig(path,capsConfig);check(Config::load(path).trigger=="ctrl_capslock","Caps+Ctrl choice did not persist");
         write("trigger='double_ctrl'\nalphabet='qwerasdfzxcv'\n[scroll]\nup='d'\ndown='f'\n[appearance]\nfont_size=10\nmatched_opacity=0.3\n");
         auto config=Config::load(path);check(config.fontSize==10&&config.up=="d"&&config.down=="f","config defaults failed");
         write("[scroll]\nup='a'\ndown='s'\n");auto inherited=Config::load(path);check(inherited.webUp=="a"&&inherited.webDown=="s","Existing scroll preferences not inherited for missing web keys");

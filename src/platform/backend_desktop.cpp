@@ -30,6 +30,7 @@ struct Backend::Private {
                 return session.key(key,clock.elapsed(),lease.elapsed()<=2000);
             };
             platform->onActivity=[this]{web.suspend();session.cancel("pointer-activity");};
+            platform->setCapsTriggerEnabled(cfg.trigger=="ctrl_capslock");
             platform->start();
             QObject::connect(&monitor,&QTimer::timeout,owner,[this]{if(lease.elapsed()>2000){web.cancel();session.cancel("lease");}else {try{session.valid();session.repeatScroll(clock.elapsed());web.tick(clock.elapsed(),true,session.state()!=0);}catch(...){web.cancel();session.cancel("window-query-failed");}}});monitor.setTimerType(Qt::PreciseTimer);monitor.start(16);
         }

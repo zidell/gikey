@@ -61,9 +61,10 @@ class WindowsPlatform:public NativePlatform {
         k.code=vk==VK_LCONTROL?29:vk==VK_RCONTROL?97:e->scanCode+(extended?256:0);
         k.down=message==WM_KEYDOWN||message==WM_SYSKEYDOWN;k.up=message==WM_KEYUP||message==WM_SYSKEYUP;
         k.repeat=k.down&&active->pressed.contains(vk);if(k.down)active->pressed.insert(vk);if(k.up)active->pressed.remove(vk);
+        k.capsLock=vk==VK_CAPITAL;
         k.controlSide=vk==VK_LCONTROL?1:vk==VK_RCONTROL?2:0;
         k.shift=e->scanCode==42||e->scanCode==54;
-        if(k.code==29||k.code==97||k.shift){for(int i=1;i<256;++i)if(i!=VK_CONTROL&&(!k.shift||i!=VK_SHIFT)&&i!=int(vk)&&(GetAsyncKeyState(i)&0x8000)){k.otherHeld=true;break;}}
+        if(k.code==29||k.code==97||k.shift||k.capsLock){for(int i=1;i<256;++i)if(i!=VK_CONTROL&&(!k.shift||i!=VK_SHIFT)&&i!=int(vk)&&(GetAsyncKeyState(i)&0x8000)){k.otherHeld=true;break;}}
         k.escape=vk==VK_ESCAPE;k.backspace=vk==VK_BACK;k.letter=physicalLetter(e->scanCode);
         try{if(active->onKey&&active->onKey(k))return 1;}catch(...){if(active->onActivity)active->onActivity();}
         return CallNextHookEx(nullptr,code,message,data);

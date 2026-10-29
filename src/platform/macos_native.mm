@@ -2,6 +2,9 @@
 #import <Cocoa/Cocoa.h>
 #import <ApplicationServices/ApplicationServices.h>
 #include <IOKit/hidsystem/IOLLEvent.h>
+#include <IOKit/hid/IOHIDManager.h>
+#include <IOKit/hid/IOHIDKeys.h>
+#include <IOKit/hid/IOHIDUsageTables.h>
 #include "native.h"
 #include "mac_ax.h"
 #include <QSet>
@@ -20,6 +23,38 @@ QString physicalLetter(CGKeyCode code){
 class MacPlatform:public NativePlatform {
     CFMachPortRef tap=nullptr;CFRunLoopSourceRef source=nullptr;
     QSet<unsigned> pressed;
+    bool capsEnabled=false;
+    IOHIDManagerRef capsManager=nullptr;
+    QSet<IOHIDDeviceRef> capsDevices;
+    static void capsInput(void *context,IOReturn result,void *,IOHIDValueRef value){
+        auto self=static_cast<MacPlatform *>(context);if(result!=kIOReturnSuccess||!value)return;
+        auto element=IOHIDValueGetElement(value);
+        if(IOHIDElementGetUsagePage(element)!=kHIDPage_KeyboardOrKeypad||IOHIDElementGetUsage(element)!=kHIDUsage_KeyboardCapsLock)return;
+        bool before=!self->capsDevices.isEmpty();auto device=IOHIDElementGetDevice(element);
+        if(IOHIDValueGetIntegerValue(value))self->capsDevices.insert(device);else self->capsDevices.remove(device);
+        bool down=!self->capsDevices.isEmpty();if(down==before)return;
+        NativeKey key;key.code=4096+57;key.capsLock=true;key.down=down;key.up=!down;
+        for(auto raw:self->pressed)if(raw!=57){key.otherHeld=true;break;}
+        if(down)self->pressed.insert(57);else self->pressed.remove(57);
+        // Observe physical presses only. The OS retains its normal Caps Lock
+        // behavior; the Quartz alpha-shift toggle is not a physical keyup.
+        try{if(self->onKey)self->onKey(key);}catch(...){if(self->onActivity)self->onActivity();}
+    }
+    static void capsRemoved(void *context,IOReturn,void *,IOHIDDeviceRef device){
+        auto self=static_cast<MacPlatform *>(context);if(!self->capsDevices.remove(device))return;
+        if(self->capsDevices.isEmpty())self->pressed.remove(57);
+        if(self->onActivity)self->onActivity();
+    }
+    void startCapsObserver(){
+        require(CGPreflightListenEventAccess(),"Caps Lock+Ctrl을 사용하려면 입력 모니터링 권한을 허용한 뒤 다시 실행하세요");
+        capsManager=IOHIDManagerCreate(kCFAllocatorDefault,kIOHIDOptionsTypeNone);require(capsManager,"Caps Lock 입력 관찰자를 만들지 못했습니다");
+        IOHIDManagerSetDeviceMatching(capsManager,(__bridge CFDictionaryRef)@{@kIOHIDDeviceUsagePageKey:@(kHIDPage_GenericDesktop),@kIOHIDDeviceUsageKey:@(kHIDUsage_GD_Keyboard)});
+        IOHIDManagerSetInputValueMatching(capsManager,(__bridge CFDictionaryRef)@{@kIOHIDElementUsagePageKey:@(kHIDPage_KeyboardOrKeypad),@kIOHIDElementUsageKey:@(kHIDUsage_KeyboardCapsLock)});
+        IOHIDManagerRegisterInputValueCallback(capsManager,capsInput,this);
+        IOHIDManagerRegisterDeviceRemovalCallback(capsManager,capsRemoved,this);
+        IOHIDManagerScheduleWithRunLoop(capsManager,CFRunLoopGetMain(),kCFRunLoopCommonModes);
+        require(IOHIDManagerOpen(capsManager,kIOHIDOptionsTypeNone)==kIOReturnSuccess,"Caps Lock 입력을 읽지 못했습니다. 입력 모니터링 권한을 확인하세요");
+    }
     bool locked=false;
     id lockObserver=nil,unlockObserver=nil;
     static CGEventRef callback(CGEventTapProxy,CGEventType type,CGEventRef event,void *context){
@@ -28,6 +63,7 @@ class MacPlatform:public NativePlatform {
         if(CGEventGetIntegerValueField(event,kCGEventSourceUserData)==marker)return event;
         if(type!=kCGEventKeyDown&&type!=kCGEventKeyUp&&type!=kCGEventFlagsChanged){if(self->onActivity)self->onActivity();return event;}
         NativeKey k;auto raw=CGKeyCode(CGEventGetIntegerValueField(event,kCGKeyboardEventKeycode));k.code=raw==55?29:raw==54?97:4096+raw;
+        if(raw==57&&self->capsEnabled)return event; // Physical edges arrive via HID.
         if(type==kCGEventFlagsChanged){
             auto flags=CGEventGetFlags(event);
             bool down=raw==55?(flags&NX_DEVICELCMDKEYMASK)!=0:raw==54?(flags&NX_DEVICERCMDKEYMASK)!=0:raw==56?(flags&NX_DEVICELSHIFTKEYMASK)!=0:raw==60?(flags&NX_DEVICERSHIFTKEYMASK)!=0:raw==59?(flags&NX_DEVICELCTLKEYMASK)!=0:raw==62?(flags&NX_DEVICERCTLKEYMASK)!=0:CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState,raw);
@@ -37,14 +73,16 @@ class MacPlatform:public NativePlatform {
         if(k.down)self->pressed.insert(raw);if(k.up)self->pressed.remove(raw);
         k.controlSide=raw==59?1:raw==62?2:0;
         k.shift=raw==56||raw==60;
-        if(raw==54||raw==55||k.controlSide||k.shift){for(CGKeyCode key=0;key<128;++key)if(key!=raw&&CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState,key)){k.otherHeld=true;break;}}
+        if(raw==54||raw==55||k.controlSide||k.shift){for(CGKeyCode key=0;key<128;++key)if(key!=raw&&(key==57&&self->capsEnabled?!self->capsDevices.isEmpty():CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState,key))){k.otherHeld=true;break;}}
         k.escape=raw==53;k.backspace=raw==51;k.letter=physicalLetter(raw);
         k.modified=CGEventGetFlags(event)&(kCGEventFlagMaskCommand|kCGEventFlagMaskControl|kCGEventFlagMaskAlternate|kCGEventFlagMaskShift);
         try{if(self->onKey&&self->onKey(k))return nullptr;}catch(...){if(self->onActivity)self->onActivity();}
         return event;
     }
 public:
+    void setCapsTriggerEnabled(bool enabled) override {capsEnabled=enabled;}
     ~MacPlatform() override {
+        if(capsManager){IOHIDManagerUnscheduleFromRunLoop(capsManager,CFRunLoopGetMain(),kCFRunLoopCommonModes);IOHIDManagerClose(capsManager,kIOHIDOptionsTypeNone);CFRelease(capsManager);}
         if(lockObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:lockObserver];if(unlockObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:unlockObserver];
         if(tap)CGEventTapEnable(tap,false);if(source){CFRunLoopRemoveSource(CFRunLoopGetMain(),source,kCFRunLoopCommonModes);CFRelease(source);}if(tap)CFRelease(tap);
     }
@@ -56,6 +94,7 @@ public:
         tap=CGEventTapCreate(kCGSessionEventTap,kCGHeadInsertEventTap,kCGEventTapOptionDefault,mask,callback,this);
         require(tap,"macOS 이벤트 탭을 만들지 못했습니다. 손쉬운 사용·입력 모니터링 권한을 확인하세요");
         source=CFMachPortCreateRunLoopSource(nullptr,tap,0);require(source,"macOS 이벤트 소스 생성 실패");CFRunLoopAddSource(CFRunLoopGetMain(),source,kCFRunLoopCommonModes);CGEventTapEnable(tap,true);
+        if(capsEnabled)startCapsObserver();
         lockObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:@"com.apple.screenIsLocked" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){locked=true;if(onActivity)onActivity();}];
         unlockObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:@"com.apple.screenIsUnlocked" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){locked=false;if(onActivity)onActivity();}];
     }
@@ -94,6 +133,7 @@ public:
         return true;
     }
     bool keyIsDown(unsigned code) override {
+        if(code==4096+57&&capsEnabled)return !capsDevices.isEmpty();
         auto raw=CGKeyCode(code==29?55:code==97?54:code>=4096?code-4096:128);
         // Caps Lock's toggle state must not look like a permanently held chord.
         // Use session state so remapped and deliberately posted keys are included.

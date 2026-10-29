@@ -4,9 +4,9 @@
 
 | OS | 트리거 | 요소 조회 / 입력 |
 |---|---|---|
-| Linux KDE Wayland | 같은 쪽 Ctrl 두 번 탭 또는 Ctrl+Shift 해제 | AT-SPI / 세션 한정 KWin 어댑터 |
-| Windows 10/11 | 같은 쪽 Ctrl 두 번 탭 또는 Ctrl+Shift 해제 | UI Automation / 전역 키 훅·SendInput |
-| macOS 12+ | 같은 쪽 Cmd 두 번 탭 또는 Ctrl+Shift 해제 | Accessibility / 이벤트 탭·CGEvent |
+| Linux KDE Wayland | 같은 쪽 Ctrl 두 번 탭 또는 Ctrl+Shift/Caps Lock+Ctrl 해제 | AT-SPI / 세션 한정 KWin 어댑터 |
+| Windows 10/11 | 같은 쪽 Ctrl 두 번 탭 또는 Ctrl+Shift/Caps Lock+Ctrl 해제 | UI Automation / 전역 키 훅·SendInput |
+| macOS 12+ | 같은 쪽 Cmd 두 번 탭 또는 Ctrl+Shift/Caps Lock+Ctrl 해제 | Accessibility / 이벤트 탭·CGEvent |
 
 외부 API·네트워크 추론·LLM을 사용하지 않습니다. 일반 컨트롤은 OS 접근성 API로 조회하며 OCR·아이콘 검출은 연결하지 않았습니다. Linux Ghostty의 패널 선택에는 로컬 화면의 테두리 검출도 사용합니다. OS별 네이티브 코드는 구현되어 있지만 실제 권한·입력·배율 테스트는 해당 OS에서 마무리해야 합니다. [검증 기록](VALIDATION.md)을 참고하세요.
 
@@ -54,7 +54,7 @@ Shift를 다시 누르면 일반 클릭으로 돌아갑니다. 접두사와 파�
 힌트가 떠 있을 때는 `x`도 일반 후보 문자로 사용합니다. 별도의 닫기 단축키는 없으며,
 일반 앱을 닫으려면 닫기 버튼에 표시된 힌트를 선택합니다. 웹 자동 명령은 힌트 입력과 분리됩니다.
 
-설정 → **키·타이밍 → 트리거**에서 기존 두 번 탭 대신 **Ctrl+Shift 눌렀다 떼기**를 선택할 수 있습니다. Ctrl과 Shift는 어느 순서로 눌러도 되며, 함께 눌린 뒤 두 키를 모두 떼면 힌트가 표시됩니다. 다른 키가 섞인 Ctrl+Shift 단축키는 트리거하지 않습니다. macOS에서도 이 옵션은 실제 Control+Shift이며, 기본 두 번 탭 옵션은 Command입니다. 선택은 현재 OS의 설정 섹션(예: `[platform.linux]`)에 `trigger = 'ctrl_shift'`로 저장합니다.
+설정 → **키·타이밍 → 트리거**에서 기존 두 번 탭 대신 **Ctrl+Shift 눌렀다 떼기** 또는 **Caps Lock+Ctrl 눌렀다 떼기**를 선택할 수 있습니다. Ctrl과 Shift는 어느 순서로 눌러도 되며, 함께 눌린 뒤 두 키를 모두 떼면 힌트가 표시됩니다. Caps Lock+Ctrl도 누르는 순서와 관계없이 두 키를 모두 뗐을 때 실행합니다. 다른 키가 섞인 조합은 트리거하지 않습니다. Caps Lock의 기본 잠금 전환은 유지됩니다. macOS에서도 이 옵션은 실제 Control+Shift이며, 기본 두 번 탭 옵션은 Command입니다. 선택은 현재 OS의 설정 섹션(예: `[platform.linux]`)에 `trigger = 'ctrl_shift'` 또는 `trigger = 'ctrl_capslock'`으로 저장합니다.
 
 ### 웹 자동 탐색 모드
 

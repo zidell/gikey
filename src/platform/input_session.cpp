@@ -6,7 +6,7 @@ bool sameWindow(const QJsonObject &a,const QJsonObject &b){
     for(auto key:{"id","pid","box","clientBox","nativeBox","nativeClientBox"})if(a[key]!=b[key])return false;
     return true;
 }
-InputSession::InputSession(const Config &cfg):scrollUp(cfg.up),scrollDown(cfg.down){taps.interval=cfg.tapMs;taps.hold=cfg.holdMs;taps.side=cfg.side=="left"?1:cfg.side=="right"?2:0;chordTrigger.side=taps.side;useChord=cfg.trigger=="ctrl_shift";}
+InputSession::InputSession(const Config &cfg):scrollUp(cfg.up),scrollDown(cfg.down){taps.interval=cfg.tapMs;taps.hold=cfg.holdMs;taps.side=cfg.side=="left"?1:cfg.side=="right"?2:0;chordTrigger.side=taps.side;capsChord=cfg.trigger=="ctrl_capslock";useChord=capsChord||cfg.trigger=="ctrl_shift";}
 void InputSession::cancel(const QString &reason){bool wasActive=mode!=0;if(wasActive)logEvent("input.cancel",{{"reason",reason},{"previous_mode",mode}});mode=0;expected={};taps.reset();chordTrigger.reset();hintShift.reset();scrollRepeat.reset();if(wasActive&&emitEvent)emitEvent("cancel",reason);}
 bool InputSession::valid(){if(mode&&!sameWindow(expected,window()))cancel("window-changed");return mode!=0;}
 bool InputSession::ready(){if(mode!=1||!valid())return false;mode=2;return true;}
@@ -41,7 +41,7 @@ bool InputSession::key(const NativeKey &e,qint64 now,bool enabled){
         }
         return true;
     }
-    bool triggered=useChord?chordTrigger.key(e.code,e.controlSide,e.shift,e.down&&!e.repeat,e.up,e.otherHeld):taps.key(e.code,e.down&&!e.repeat,e.up,e.otherHeld,now);
+    bool triggered=useChord?chordTrigger.key(e.code,e.controlSide,capsChord?e.capsLock:e.shift,e.down&&!e.repeat,e.up,e.otherHeld):taps.key(e.code,e.down&&!e.repeat,e.up,e.otherHeld,now);
     if((e.code==29||e.code==97)&&(e.down||e.up))logEvent("trigger.modifier",{{"scan",int(e.code)},{"down",e.down},{"up",e.up},{"repeat",e.repeat},{"other_held",e.otherHeld},{"accepted",triggered},{"tap_limit_ms",taps.interval},{"hold_limit_ms",taps.hold}},"debug");
     if(triggered){
         auto current=window();if(current.isEmpty()||current["locked"].toBool()||current["popup"].toBool())return false;

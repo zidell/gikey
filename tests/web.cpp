@@ -59,6 +59,20 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
         for(int t=1638;t<=2200;t+=8)total+=motion.frame(steps,t);
         require(total==2*steps*120,"Rapid taps lost configured distance");
     }
+    // A delayed first validation and rapid opposite taps must still credit
+    // each physical press exactly once, even after several presses are queued.
+    for(int steps:{1,5,10,20}){
+        ScrollPolicy burst;int positive=0,negative=0;
+        for(int time=0;time<=12000;time+=8){
+            if(time<24*80&&(time%80==0||time%80==32)){
+                auto code=time/80%2?32u:33u;
+                if(time%80==0)burst.press(code,code==33?1:-1,time);else burst.release(code,time);
+            }
+            if(time<240)continue;
+            int delta=burst.frame(steps,time);if(delta>0)positive+=delta;else negative-=delta;
+        }
+        require(positive==12*steps*120&&negative==12*steps*120&&!burst.code(),"Delayed opposite tap burst lost or duplicated wheel units");
+    }
     ScrollPolicy reversal;reversal.press(33,1,0);require(reversal.frame(3,8)>0,"Initial direction failed");
     reversal.press(32,-1,200);require(reversal.frame(3,208)<0,"Opposite direction failed");
     reversal.release(32,400);require(reversal.frame(3,408)>0,"Previous held direction did not resume");

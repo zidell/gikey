@@ -27,12 +27,12 @@ SettingsDialog::SettingsDialog(const QString &file,const Config &cfg,QWidget *pa
 #else
     trigger->addItem("Ctrl 두 번 탭","double_ctrl");
 #endif
-    trigger->addItem("Ctrl+Shift 눌렀다 떼기","ctrl_shift");trigger->setCurrentIndex(trigger->findData(cfg.trigger));keys->addRow("트리거",trigger);alphabet=new QLineEdit(cfg.alphabet);keys->addRow("후보 문자",alphabet);
+    trigger->addItem("Ctrl+Shift 눌렀다 떼기","ctrl_shift");trigger->addItem("Caps Lock+Ctrl 눌렀다 떼기","ctrl_capslock");trigger->setCurrentIndex(trigger->findData(cfg.trigger));keys->addRow("트리거",trigger);alphabet=new QLineEdit(cfg.alphabet);keys->addRow("후보 문자",alphabet);
     side=new QComboBox;side->addItem("양쪽 허용 (두 번 탭은 같은 쪽)","either");side->addItem("왼쪽만","left");side->addItem("오른쪽만","right");side->setCurrentIndex(side->findData(cfg.side));keys->addRow("트리거 키 위치",side);
     tap=integer(cfg.tapMs,100,1000);tap->setSuffix(" ms");hold=integer(cfg.holdMs,50,1000);hold->setSuffix(" ms");timeout=integer(cfg.timeoutMs,100,10000);timeout->setSuffix(" ms");keys->addRow("두 탭 사이 최대 간격",tap);keys->addRow("한 번 누름 최대 시간",hold);keys->addRow("인식 제한 시간",timeout);
-    auto updateTrigger=[this]{bool doubleTap=trigger->currentData().toString()!="ctrl_shift";tap->setEnabled(doubleTap);hold->setEnabled(doubleTap);};
+    auto updateTrigger=[this]{bool doubleTap=trigger->currentData().toString().startsWith("double_");tap->setEnabled(doubleTap);hold->setEnabled(doubleTap);};
     connect(trigger,&QComboBox::currentIndexChanged,this,updateTrigger);updateTrigger();
-    auto triggerNote=new QLabel("Ctrl+Shift는 누르는 순서와 관계없이 두 키가 모두 눌렸다가 모두 떼어지면 실행합니다. 다른 키가 섞이면 실행하지 않습니다.");triggerNote->setWordWrap(true);keys->addRow(triggerNote);
+    auto triggerNote=new QLabel("조합 트리거는 누르는 순서와 관계없이 두 키를 모두 떼면 실행합니다. 다른 키가 섞이면 실행하지 않습니다. Caps Lock의 기본 잠금 전환은 유지됩니다.");triggerNote->setWordWrap(true);keys->addRow(triggerNote);
     auto scrolling=form("스크롤");up=new QLineEdit(cfg.up);down=new QLineEdit(cfg.down);up->setMaxLength(1);down->setMaxLength(1);steps=integer(cfg.steps,1,20);scrolling->addRow("위로",up);scrolling->addRow("아래로",down);scrolling->addRow("한 번에 이동할 양",steps);auto note=new QLabel("스크롤 영역을 선택한 뒤에만 이 키를 사용합니다.");note->setWordWrap(true);scrolling->addRow(note);
     auto web=form("웹");webAuto=new QCheckBox("웹 페이지에서 자동 탐색 모드 사용");webAuto->setObjectName("web_auto_navigation");webAuto->setChecked(cfg.webAuto);web->addRow(webAuto);
     auto webKey=[&](const QString &label,const QString &value,const QString &name){auto edit=new QLineEdit(value);edit->setMaxLength(1);edit->setObjectName(name);web->addRow(label,edit);return edit;};
