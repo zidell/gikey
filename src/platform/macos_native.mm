@@ -9,7 +9,9 @@
 #include "mac_ax.h"
 #include "point_guard.h"
 #include "mac_scroll.h"
+#include "mac_window.h"
 #include <QSet>
+#include <chrono>
 namespace {
 constexpr int64_t marker=0x47495649;
 QString physicalLetter(CGKeyCode code){
@@ -40,12 +42,12 @@ class MacPlatform:public NativePlatform {
         if(down)self->pressed.insert(57);else self->pressed.remove(57);
         // Observe physical presses only. The OS retains its normal Caps Lock
         // behavior; the Quartz alpha-shift toggle is not a physical keyup.
-        try{if(self->onKey)self->onKey(key);}catch(...){if(self->onActivity)self->onActivity();}
+        try{if(self->onKey)self->onKey(key);}catch(...){self->nativeActivity(NativeActivity::KeyException);}
     }
     static void capsRemoved(void *context,IOReturn,void *,IOHIDDeviceRef device){
         auto self=static_cast<MacPlatform *>(context);if(!self->capsDevices.remove(device))return;
         if(self->capsDevices.isEmpty())self->pressed.remove(57);
-        if(self->onActivity)self->onActivity();
+        self->nativeActivity(NativeActivity::InputDeviceRemoved);
     }
     void startCapsObserver(){
         require(CGPreflightListenEventAccess(),"Caps Lock+Ctrl을 사용하려면 입력 모니터링 권한을 허용한 뒤 다시 실행하세요");
@@ -57,13 +59,40 @@ class MacPlatform:public NativePlatform {
         IOHIDManagerScheduleWithRunLoop(capsManager,CFRunLoopGetMain(),kCFRunLoopCommonModes);
         require(IOHIDManagerOpen(capsManager,kIOHIDOptionsTypeNone)==kIOReturnSuccess,"Caps Lock 입력을 읽지 못했습니다. 입력 모니터링 권한을 확인하세요");
     }
+    QJsonObject focusedSnapshot;
+    unsigned previousCallbackType=0;
+    qint64 previousCallbackMicros=0;
     bool locked=false;
     id lockObserver=nil,unlockObserver=nil;
+    void nativeActivity(NativeActivity::Cause cause,CGEventType type=kCGEventNull,CGEventRef event=nullptr){
+        NativeActivity a;a.cause=cause;a.nativeType=unsigned(type);a.previousCallbackType=previousCallbackType;a.previousCallbackMicros=previousCallbackMicros;
+        if(cause==NativeActivity::Pointer&&event){
+            switch(type){
+            case kCGEventMouseMoved:a.pointerEvent=NativeActivity::Move;break;
+            case kCGEventLeftMouseDown:a.pointerEvent=NativeActivity::LeftDown;break;
+            case kCGEventRightMouseDown:a.pointerEvent=NativeActivity::RightDown;break;
+            case kCGEventOtherMouseDown:a.pointerEvent=NativeActivity::OtherDown;break;
+            case kCGEventLeftMouseDragged:a.pointerEvent=NativeActivity::LeftDrag;break;
+            case kCGEventRightMouseDragged:a.pointerEvent=NativeActivity::RightDrag;break;
+            case kCGEventOtherMouseDragged:a.pointerEvent=NativeActivity::OtherDrag;break;
+            case kCGEventScrollWheel:a.pointerEvent=NativeActivity::Scroll;break;
+            default:break;
+            }
+            a.sourcePid=int(CGEventGetIntegerValueField(event,kCGEventSourceUnixProcessID));a.sourceState=CGEventGetIntegerValueField(event,kCGEventSourceStateID);
+            if(type==kCGEventScrollWheel)a.scrollY=CGEventGetDoubleValueField(event,kCGScrollWheelEventPointDeltaAxis1);
+            else {a.deltaX=CGEventGetDoubleValueField(event,kCGMouseEventDeltaX);a.deltaY=CGEventGetDoubleValueField(event,kCGMouseEventDeltaY);}
+        }
+        activity(a);
+    }
     static CGEventRef callback(CGEventTapProxy,CGEventType type,CGEventRef event,void *context){
         auto self=static_cast<MacPlatform*>(context);
-        if(type==kCGEventTapDisabledByTimeout||type==kCGEventTapDisabledByUserInput){if(self->onActivity)self->onActivity();if(self->tap&&AXIsProcessTrusted())CGEventTapEnable(self->tap,true);return event;}
+        struct CallbackTiming {
+            MacPlatform *self;CGEventType type;std::chrono::steady_clock::time_point start=std::chrono::steady_clock::now();
+            ~CallbackTiming(){if(type!=kCGEventTapDisabledByTimeout&&type!=kCGEventTapDisabledByUserInput){self->previousCallbackType=unsigned(type);self->previousCallbackMicros=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-start).count();}}
+        } timing{self,type};
+        if(type==kCGEventTapDisabledByTimeout||type==kCGEventTapDisabledByUserInput){self->nativeActivity(type==kCGEventTapDisabledByTimeout?NativeActivity::TapTimeout:NativeActivity::TapDisabled,type);if(self->tap&&AXIsProcessTrusted())CGEventTapEnable(self->tap,true);return event;}
         if(CGEventGetIntegerValueField(event,kCGEventSourceUserData)==marker)return event;
-        if(type!=kCGEventKeyDown&&type!=kCGEventKeyUp&&type!=kCGEventFlagsChanged){if(self->onActivity)self->onActivity();return event;}
+        if(type!=kCGEventKeyDown&&type!=kCGEventKeyUp&&type!=kCGEventFlagsChanged){self->nativeActivity(NativeActivity::Pointer,type,event);return event;}
         NativeKey k;auto raw=CGKeyCode(CGEventGetIntegerValueField(event,kCGKeyboardEventKeycode));k.code=raw==55?29:raw==54?97:4096+raw;
         if(raw==57&&self->capsEnabled)return event; // Physical edges arrive via HID.
         if(type==kCGEventFlagsChanged){
@@ -78,7 +107,7 @@ class MacPlatform:public NativePlatform {
         if(raw==54||raw==55||k.controlSide||k.shift){for(CGKeyCode key=0;key<128;++key)if(key!=raw&&(key==57&&self->capsEnabled?!self->capsDevices.isEmpty():CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState,key))){k.otherHeld=true;break;}}
         k.escape=raw==53;k.backspace=raw==51;k.letter=physicalLetter(raw);
         k.modified=CGEventGetFlags(event)&(kCGEventFlagMaskCommand|kCGEventFlagMaskControl|kCGEventFlagMaskAlternate|kCGEventFlagMaskShift);
-        try{if(self->onKey&&self->onKey(k))return nullptr;}catch(...){if(self->onActivity)self->onActivity();}
+        try{if(self->onKey&&self->onKey(k))return nullptr;}catch(...){self->nativeActivity(NativeActivity::KeyException,type);}
         return event;
     }
 public:
@@ -97,22 +126,46 @@ public:
         require(tap,"macOS 이벤트 탭을 만들지 못했습니다. 손쉬운 사용·입력 모니터링 권한을 확인하세요");
         source=CFMachPortCreateRunLoopSource(nullptr,tap,0);require(source,"macOS 이벤트 소스 생성 실패");CFRunLoopAddSource(CFRunLoopGetMain(),source,kCFRunLoopCommonModes);CGEventTapEnable(tap,true);
         if(capsEnabled)startCapsObserver();
-        lockObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:@"com.apple.screenIsLocked" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){locked=true;if(onActivity)onActivity();}];
-        unlockObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:@"com.apple.screenIsUnlocked" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){locked=false;if(onActivity)onActivity();}];
+        lockObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:@"com.apple.screenIsLocked" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){locked=true;nativeActivity(NativeActivity::ScreenLocked);}];
+        unlockObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:@"com.apple.screenIsUnlocked" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){locked=false;nativeActivity(NativeActivity::ScreenUnlocked);}];
     }
     QJsonObject snapshot() override {
         @autoreleasepool {
             auto front=NSWorkspace.sharedWorkspace.frontmostApplication;if(!front)return {};
             if(locked||[front.bundleIdentifier isEqualToString:@"com.apple.loginwindow"])return {{"locked",true}};
             pid_t pid=front.processIdentifier;
-            // CG window metadata keeps AX IPC out of the event-tap callback.
-            // Window titles may be absent without screen-recording permission;
-            // titles are optional and are never used as identity.
+            // Called only outside the event tap. Match keyboard focus rather
+            // than taking the first layer-zero window (Chrome status bubbles
+            // also have layer zero).
+            QRectF focused;
+            try{focused=axBounds(axFocusedWindow(pid).get());}catch(...){focusedSnapshot={};return {};}
             CFRef<CFArrayRef> list(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly|kCGWindowListExcludeDesktopElements,kCGNullWindowID));CGWindowID id=0;QRectF frame;QString title;
             if(list)for(CFIndex i=0;i<CFArrayGetCount(list.get());++i){auto info=(CFDictionaryRef)CFArrayGetValueAtIndex(list.get(),i);int owner=0,layer=0;CFNumberGetValue((CFNumberRef)CFDictionaryGetValue(info,kCGWindowOwnerPID),kCFNumberIntType,&owner);CFNumberGetValue((CFNumberRef)CFDictionaryGetValue(info,kCGWindowLayer),kCFNumberIntType,&layer);if(owner!=pid||layer!=0)continue;CGRect bounds{};if(!CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)CFDictionaryGetValue(info,kCGWindowBounds),&bounds)||bounds.size.width<=0||bounds.size.height<=0)continue;
-                CFNumberGetValue((CFNumberRef)CFDictionaryGetValue(info,kCGWindowNumber),kCFNumberIntType,&id);frame={bounds.origin.x,bounds.origin.y,bounds.size.width,bounds.size.height};break;}
-            if(!id)return {};
-            return {{"id",QString::number(id)},{"pid",int(pid)},{"app",QString::fromNSString(front.bundleIdentifier?:@"")},{"title",title},{"box",rectToJson(frame)},{"clientBox",rectToJson(frame)},{"popup",false},{"locked",false}};
+                frame={bounds.origin.x,bounds.origin.y,bounds.size.width,bounds.size.height};if(!matchesMacWindowFrame(focused,frame))continue;
+                CFNumberGetValue((CFNumberRef)CFDictionaryGetValue(info,kCGWindowNumber),kCFNumberIntType,&id);break;}
+            auto now=NSWorkspace.sharedWorkspace.frontmostApplication;
+            if(!id||!now||now.processIdentifier!=pid){focusedSnapshot={};return {};}
+            focusedSnapshot={{"id",QString::number(id)},{"pid",int(pid)},{"app",QString::fromNSString(front.bundleIdentifier?:@"")},{"title",title},{"box",rectToJson(frame)},{"clientBox",rectToJson(frame)},{"popup",false},{"locked",false}};
+            return focusedSnapshot;
+        }
+    }
+    QJsonObject fastSnapshot() override {
+        @autoreleasepool {
+            auto front=NSWorkspace.sharedWorkspace.frontmostApplication;if(!front)return {};
+            if(locked||[front.bundleIdentifier isEqualToString:@"com.apple.loginwindow"])return {{"locked",true}};
+            // PID alone is enough to defer a new trigger to the main queue.
+            QJsonObject pending{{"pid",int(front.processIdentifier)}};
+            if(focusedSnapshot["pid"]!=pending["pid"])return pending;
+            CFRef<CFArrayRef> list(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly|kCGWindowListExcludeDesktopElements,kCGNullWindowID));
+            if(list)for(CFIndex i=0;i<CFArrayGetCount(list.get());++i){
+                auto info=(CFDictionaryRef)CFArrayGetValueAtIndex(list.get(),i);int owner=0,id=0;CGRect bounds{};
+                CFNumberGetValue((CFNumberRef)CFDictionaryGetValue(info,kCGWindowOwnerPID),kCFNumberIntType,&owner);
+                CFNumberGetValue((CFNumberRef)CFDictionaryGetValue(info,kCGWindowNumber),kCFNumberIntType,&id);
+                if(owner!=front.processIdentifier||QString::number(id)!=focusedSnapshot["id"].toString())continue;
+                if(CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)CFDictionaryGetValue(info,kCGWindowBounds),&bounds)&&
+                   rectFromJson(focusedSnapshot["box"])==QRectF(bounds.origin.x,bounds.origin.y,bounds.size.width,bounds.size.height))return focusedSnapshot;
+            }
+            return pending;
         }
     }
     bool actuate(const QPointF &point,int wheel,const QJsonObject &expected,bool newTab) override {
@@ -130,7 +183,7 @@ public:
         return post(move.get())&&post(down.get())&&post(up.get());
     }
     bool plainWindow(const QJsonObject &expected){
-        if(!sameWindow(expected,snapshot()))return false;
+        if(!sameWindow(expected,fastSnapshot()))return false;
         for(CGKeyCode key:{54,55,56,60,58,61,59,62})if(CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState,key))return false;
         return true;
     }
@@ -213,7 +266,7 @@ public:
 }
 void prepareNativeApplication(){}
 std::unique_ptr<NativePlatform> makeNativePlatform(){return std::make_unique<MacPlatform>();}
-QJsonObject nativeDiagnostics(){return {{"accessibility","macOS AXUIElement"},{"trigger","double_cmd"},{"accessibilityTrusted",bool(AXIsProcessTrusted())},{"inputMonitoringGranted",bool(CGPreflightListenEventAccess())},{"permissionRequired",!AXIsProcessTrusted()||!CGPreflightListenEventAccess()}};}
+QJsonObject nativeDiagnostics(){return {{"accessibility","macOS AXUIElement"},{"trigger","double_cmd"},{"accessibilityTrusted",bool(AXIsProcessTrusted())},{"inputMonitoringGranted",bool(CGPreflightListenEventAccess())},{"terminalScreenCaptureGranted",bool(CGPreflightScreenCaptureAccess())},{"permissionRequired",!AXIsProcessTrusted()||!CGPreflightListenEventAccess()}};}
 
 void openNativePermissionSettings(const QString &kind){
     @autoreleasepool {
@@ -221,6 +274,8 @@ void openNativePermissionSettings(const QString &kind){
         if(kind=="accessibility"){
             const void *keys[]={kAXTrustedCheckOptionPrompt};const void *values[]={kCFBooleanTrue};CFRef<CFDictionaryRef> options(CFDictionaryCreate(nullptr,keys,values,1,&kCFTypeDictionaryKeyCallBacks,&kCFTypeDictionaryValueCallBacks));AXIsProcessTrustedWithOptions(options.get());
             url=@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
+        }else if(kind=="screen"){
+            CGRequestScreenCaptureAccess();url=@"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
         }else{CGRequestListenEventAccess();url=@"x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent";}
         if(![NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:url]])[NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security"]];
     }

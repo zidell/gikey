@@ -50,7 +50,7 @@ void WebNavigator::receive(){
         if(!waiting||result["request_id"].toString()!=requestId)continue;
         waiting=false;
         auto state=result["error"].toString(result["textInput"].toBool()?"text-input":result["safe"].toBool()?"body":result["reason"].toString("unavailable"));
-        if(state!=lastContextState){lastContextState=state;logEvent("web.context",{{"state",state},{"window",logWindow(requestWindow)}},"debug");}
+        if(state!=lastContextState){lastContextState=state;logEvent("web.context",{{"state",state},{"window",logWindow(requestWindow)},{"focus_role",result["focusRole"]},{"focus_path",result["focusPath"]}},"debug");}
         try{
             if(verifying){
                 bool fresh=elapsed.elapsed()<=500&&!hintsActive()&&!QApplication::activeModalWidget()&&sameWindow(requestWindow,backend.snapshot());

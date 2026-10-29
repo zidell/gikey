@@ -54,7 +54,7 @@ class WindowsPlatform:public NativePlatform {
         if(code<0||!active)return CallNextHookEx(nullptr,code,message,data);
         auto e=reinterpret_cast<KBDLLHOOKSTRUCT*>(data);
         if(e->dwExtraInfo==marker)return CallNextHookEx(nullptr,code,message,data);
-        if(e->flags&LLKHF_INJECTED){if(active->onActivity)active->onActivity();return CallNextHookEx(nullptr,code,message,data);}
+        if(e->flags&LLKHF_INJECTED){NativeActivity a;a.cause=NativeActivity::InjectedKey;a.nativeType=unsigned(message);a.injected=true;active->activity(a);return CallNextHookEx(nullptr,code,message,data);}
         NativeKey k;DWORD vk=e->vkCode;bool extended=(e->flags&LLKHF_EXTENDED)!=0;
         if(vk==VK_CONTROL)vk=extended?VK_RCONTROL:VK_LCONTROL;
         if(vk==VK_SHIFT)vk=e->scanCode==54?VK_RSHIFT:VK_LSHIFT;
@@ -66,11 +66,13 @@ class WindowsPlatform:public NativePlatform {
         k.shift=e->scanCode==42||e->scanCode==54;
         if(k.code==29||k.code==97||k.shift||k.capsLock){for(int i=1;i<256;++i)if(i!=VK_CONTROL&&(!k.shift||i!=VK_SHIFT)&&i!=int(vk)&&(GetAsyncKeyState(i)&0x8000)){k.otherHeld=true;break;}}
         k.escape=vk==VK_ESCAPE;k.backspace=vk==VK_BACK;k.letter=physicalLetter(e->scanCode);
-        try{if(active->onKey&&active->onKey(k))return 1;}catch(...){if(active->onActivity)active->onActivity();}
+        try{if(active->onKey&&active->onKey(k))return 1;}catch(...){NativeActivity a;a.cause=NativeActivity::KeyException;a.nativeType=unsigned(message);active->activity(a);}
         return CallNextHookEx(nullptr,code,message,data);
     }
     static LRESULT CALLBACK mouseProc(int code,WPARAM message,LPARAM data){
-        if(code>=0&&active){auto e=reinterpret_cast<MSLLHOOKSTRUCT*>(data);if(e->dwExtraInfo!=marker&&active->onActivity)active->onActivity();}
+        if(code>=0&&active){auto e=reinterpret_cast<MSLLHOOKSTRUCT*>(data);if(e->dwExtraInfo!=marker){NativeActivity a;a.nativeType=unsigned(message);a.injected=(e->flags&LLMHF_INJECTED)!=0;
+            switch(message){case WM_MOUSEMOVE:a.pointerEvent=NativeActivity::Move;break;case WM_LBUTTONDOWN:a.pointerEvent=NativeActivity::LeftDown;break;case WM_RBUTTONDOWN:a.pointerEvent=NativeActivity::RightDown;break;case WM_MBUTTONDOWN:case WM_XBUTTONDOWN:a.pointerEvent=NativeActivity::OtherDown;break;case WM_MOUSEWHEEL:case WM_MOUSEHWHEEL:a.pointerEvent=NativeActivity::Scroll;break;default:break;}
+            active->activity(a);}}
         return CallNextHookEx(nullptr,code,message,data);
     }
 public:

@@ -131,7 +131,7 @@ void App::receiveData(const QJsonObject &data){
             logEvent("hints.presented",{{"request_id",currentRequestId},{"targets",targets.size()},{"elapsed_ms",started.elapsed()}});
             if(coordinateGrid.active())report("접근성 요소 없음 · 좌표 선택 모드");
             else if(std::all_of(targets.cbegin(),targets.cend(),[](auto &t){return t.role=="title bar button";}))report("창 버튼만 인식 · Backspace로 내부 좌표 선택");
-            else report(QString("%1개 · %2ms (접근성 %3ms)").arg(targets.size()).arg(started.elapsed()).arg(data["query_ms"].toInt())+(data["source"]=="native-terminal-viewport"?" · 터미널 전체 스크롤":""));draw();
+            else report(QString("%1개 · %2ms (접근성 %3ms)").arg(targets.size()).arg(started.elapsed()).arg(data["query_ms"].toInt())+(data["source"]=="native-terminal-viewport"?" · 터미널 전체 스크롤":"")+(data.contains("notice")?" · "+data["notice"].toString():QString()));draw();
         }catch(const std::exception &e){cancel(QString::fromUtf8(e.what()));}
 }
 void App::draw(){
@@ -192,7 +192,13 @@ void App::perform(const Target &t){
         if(scrollDirection){auto p=t.box.center();require(backend->act(p,scrollDirection*cfg.steps),"스크롤 대상 또는 창이 변경되었습니다");}
         logEvent("scroll.mode",{{"request_id",currentRequestId},{"target_id",t.id},{"direction",scrollDirection}});draw();
     }else{
-        for(auto &o:overlays)o->clear();auto p=t.box.center();require(backend->act(p,0,t.role=="terminal pane frame"?false:newTab),"클릭 대상 또는 창이 변경되었습니다");logEvent("action.click_sent",{{"request_id",currentRequestId},{"target_id",t.id}});targets.clear();prefix.clear();newTab=false;report("클릭 완료 · "+cfg.triggerText());
+        for(auto &o:overlays)o->clear();auto p=t.box.center();
+#ifdef Q_OS_MACOS
+        bool delivered=t.role=="terminal pane frame"?backend->coordinateClick(p):backend->act(p,0,newTab);
+#else
+        bool delivered=backend->act(p,0,t.role=="terminal pane frame"?false:newTab);
+#endif
+        require(delivered,"클릭 대상 또는 창이 변경되었습니다");logEvent("action.click_sent",{{"request_id",currentRequestId},{"target_id",t.id}});targets.clear();prefix.clear();newTab=false;report("클릭 완료 · "+cfg.triggerText());
     }
 }
 

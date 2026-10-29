@@ -84,8 +84,10 @@ void messageHandler(QtMsgType type,const QMessageLogContext &context,const QStri
     if(state().previous)state().previous(type,context,message);else fprintf(stderr,"%s\n",qPrintable(message));
 }
 void shutdown(){
-    auto &s=state();logEvent("process.exit");flushLogs();
+    auto &s=state();{std::lock_guard lock(s.mutex);if(!s.active)return;}
+    logEvent("process.exit");flushLogs();
     {std::lock_guard lock(s.mutex);s.active=false;s.stop=true;}s.changed.notify_all();if(s.writer.joinable())s.writer.join();
+    qInstallMessageHandler(s.previous);
 }
 }
 QString logDirectory(){auto &s=state();std::lock_guard lock(s.mutex);return s.directory.isEmpty()?QStandardPaths::writableLocation(QStandardPaths::CacheLocation)+"/logs":s.directory;}
@@ -96,7 +98,9 @@ void initializeLogging(const QString &role,const QString &directory){
         QDir().mkpath(s.directory);QFile::setPermissions(s.directory,QFile::ReadOwner|QFile::WriteOwner|QFile::ExeOwner);
         s.role=role;s.role.remove(QRegularExpression("[^a-z0-9_-]"));s.session=QUuid::createUuid().toString(QUuid::Id128);s.active=true;
     }
-    s.previous=qInstallMessageHandler(messageHandler);s.writer=std::thread(writer);std::atexit(shutdown);
+    s.previous=qInstallMessageHandler(messageHandler);s.writer=std::thread(writer);
+    // Join before QCoreApplication destroys Qt globals used by the writer.
+    qAddPostRoutine(shutdown);std::atexit(shutdown);
     logEvent("process.start",{{"os",QSysInfo::prettyProductName()},{"qt",QString(qVersion())},{"retention_hours",24},{"logs",s.directory}});
 }
 void logEvent(const QString &event,QJsonObject fields,const QString &level){

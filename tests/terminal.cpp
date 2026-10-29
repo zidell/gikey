@@ -94,5 +94,6 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     require(terminalPaneTargets(window,text).isEmpty(),"Terminal text generated pane frames");
     changed=window;changed["app"]="other";require(terminalPaneTargets(changed,image).isEmpty(),"Non-terminal generated pane hints");
     changed=window;changed["app"]="org.gikey.ghostty";require(terminalViewport(changed).has_value(),"Gikey Ghostty desktop class missing");
+    for(auto app:{"com.apple.Terminal","com.github.wez.wezterm"}){changed=window;changed["app"]=app;require(terminalPaneTargets(changed,image).size()==2,"macOS terminal omitted shared pane detection");}
     puts("PASS: native terminal viewport, decoration exclusion, stale windows/processes, resize and popup rejection");return 0;
 }catch(const std::exception &e){fprintf(stderr,"FAIL: %s\n",e.what());return 1;}}

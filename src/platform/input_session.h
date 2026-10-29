@@ -19,18 +19,22 @@ class InputSession {
     QSet<unsigned> swallowed;
     int mode=0;
     QJsonObject expected;
+    bool pendingWindow=false;
 public:
+    bool deferWindow=false;
     std::function<QJsonObject()> window;
     std::function<void(QString,QString)> emitEvent;
     InputSession(const Config &cfg);
     bool key(const NativeKey &event,qint64 now,bool enabled=true);
     void cancel(const QString &reason={});
     bool valid();
+    bool awaitingWindow() const{return pendingWindow;}
+    bool bindWindow(const QJsonObject &current);
     bool ready();
     bool actAllowed();
     void scrolled();
     void repeatScroll(qint64 now);
-    void clicked(){mode=0;expected={};}
+    void clicked(){mode=0;expected={};pendingWindow=false;}
     int state() const{return mode;}
     QJsonObject observation() const{return expected;}
 };

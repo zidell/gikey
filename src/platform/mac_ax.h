@@ -14,11 +14,13 @@ public:
     T get() const{return value;}explicit operator bool() const{return value!=nullptr;}
 };
 class AXInvalidElement final : public std::runtime_error {
-public: AXInvalidElement():std::runtime_error("Accessibility 요소가 사라졌습니다"){}
+public:
+    QString attribute;
+    explicit AXInvalidElement(CFStringRef key):std::runtime_error("Accessibility 요소가 사라졌습니다"),attribute(QString::fromCFString(key)){}
 };
 inline CFRef<CFTypeRef> axAttribute(AXUIElementRef node,CFStringRef key,bool optional=false){
     CFTypeRef value=nullptr;auto error=AXUIElementCopyAttributeValue(node,key,&value);
-    if(error==kAXErrorInvalidUIElement)throw AXInvalidElement();
+    if(error==kAXErrorInvalidUIElement)throw AXInvalidElement(key);
     if(error==kAXErrorAttributeUnsupported||error==kAXErrorNoValue||(optional&&error==kAXErrorFailure))return {};
     require(error==kAXErrorSuccess,QString("Accessibility %1 속성 조회 실패: %2").arg(QString::fromCFString(key)).arg(int(error)));return CFRef<CFTypeRef>(value);
 }

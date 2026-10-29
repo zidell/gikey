@@ -80,5 +80,13 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     capsKey(29,1,false,false,true,3300);capsKey(42,0,false,true,true,3310,true);capsKey(42,0,false,true,false,3320,true);capsKey(29,1,false,false,false,3330);require(capsTriggers==2,"Shift still triggered Caps-only mode");
     capsKey(29,1,false,false,true,3400);capsKey(58,0,true,false,true,3410,true);capsKey(30,0,false,false,true,3420,true);capsKey(30,0,false,false,false,3430,true);capsKey(29,1,false,false,false,3440,true);capsKey(58,0,true,false,false,3450);require(capsTriggers==2,"Extra key in Caps+Ctrl chord triggered hints");
     capsKey(4153,0,true,false,true,3500);capsKey(4155,1,false,false,true,3510,true);capsKey(4155,1,false,false,false,3520,true);capsKey(4153,0,true,false,false,3530);require(capsTriggers==3,"Physical macOS Caps code failed");capsSession.cancel();
+    // macOS hooks queue the trigger with PID only; focus is resolved afterwards.
+    session.deferWindow=true;w=QJsonObject{{"pid",42}};
+    key(29,true,3000);key(29,false,3030);key(29,true,3100);key(29,false,3130);
+    require(session.awaitingWindow()&&session.valid()&&!session.ready(),"Unresolved trigger became actionable");
+    w=QJsonObject{{"id","focused-dialog"},{"pid",42},{"box",rectToJson({40,50,180,90})},{"clientBox",rectToJson({40,50,180,90})}};
+    require(session.bindWindow(w)&&session.ready(),"Queued focus resolution failed");session.cancel();
+    key(29,true,3200);key(29,false,3230);key(29,true,3300);key(29,false,3330);w["pid"]=43;
+    require(!session.bindWindow(w)&&session.state()==0,"Deferred trigger crossed an application switch");
     puts("PASS: native session, Escape/loading, releases, modifier passthrough, window changes, mixed DPI and negative origins");return 0;
 }catch(const std::exception &e){fprintf(stderr,"FAIL: %s\n",e.what());return 1;}}
