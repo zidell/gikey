@@ -81,14 +81,28 @@ public:
         keys.remove(0,1);return key;
     }
 };
-// Opt-in support is intentionally limited to browser/OS combinations we can
-// verify. A process match never substitutes for a document/focus check.
+// Chromium identity is descriptive only; web-mode eligibility is determined
+// by the focused accessible document, not an application-name allowlist.
+inline bool chromiumWebIdentity(const QString &identity){
+    const auto app=identity.toLower();
+    if(QStringList{"google-chrome","google-chrome-stable","chromium","chromium-browser","com.google.chrome","org.chromium.chromium","chrome.exe","chromium.exe"}.contains(app))return true;
+    // Chromium --app/PWA windows use chrome-<app-id>-<profile> as their
+    // Wayland app ID. This is only discovery: document ancestry, URL and
+    // editable focus must still pass the same checks as a browser tab.
+    if(app.startsWith("chrome-")&&app.size()>7&&app.lastIndexOf('-')>7&&app.lastIndexOf('-')<app.size()-1)return true;
+    for(auto prefix:{QString("com.google.chrome.app."),QString("org.chromium.chromium.app.")})if(app.startsWith(prefix)&&app.size()>prefix.size())return true;
+    return false;
+}
 inline bool supportedWebBrowser(const QJsonObject &window){
-#ifdef Q_OS_LINUX
-    return QStringList{"google-chrome","google-chrome-stable","chromium","chromium-browser"}.contains(window["app"].toString().toLower());
-#elif defined(Q_OS_MACOS)
-    return QStringList{"com.google.chrome","org.chromium.chromium"}.contains(window["app"].toString().toLower());
+#if defined(Q_OS_LINUX)||defined(Q_OS_MACOS)
+    // Discover web views in browsers and embedded apps alike. This only
+    // permits a read-only query; document ancestry, URL, editable focus,
+    // geometry and hit testing must all pass before any key is captured.
+    return !window["app"].toString().trimmed().isEmpty()
+        &&!window["menu"].toBool()&&!window["popup"].toBool();
 #else
+    // Windows' single-key navigation adapter is not implemented yet. This
+    // does not restrict web hint discovery through UIA document nodes.
     return false;
 #endif
 }

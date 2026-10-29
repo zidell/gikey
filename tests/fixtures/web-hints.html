@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Gikey web hint discovery</title>
+<style>
+body { font: 18px sans-serif; margin: 40px; }
+button, .custom { padding: 12px; margin: 8px; border: 1px solid #777; display: inline-block; }
+.empty { width: 0; height: 0; }
+.floating { position: absolute; top: 260px; left: 80px; }
+.covered { position: absolute; top: 360px; left: 80px; width: 240px; height: 60px; }
+#cover { z-index: 2; background: #ddd; padding: 8px; box-sizing: border-box; }
+</style>
+<h1>Web hint discovery</h1>
+<p id="result">No action yet</p>
+<button onclick="report('native')">Native button</button>
+<div class="custom" aria-label="Custom click action" onclick="report('custom')">Custom click action</div>
+<div class="custom" role="button" tabindex="0" onclick="report('aria')">ARIA button</div>
+<button disabled>Disabled button</button>
+<div class="empty"><button class="floating" onclick="report('floating')">Visible child of empty parent</button></div>
+<div role="group" aria-label="Layout wrapper" style="position:absolute;top:750px;left:80px;width:20px;height:20px">
+ <button style="position:absolute;left:80px;top:30px;white-space:nowrap" onclick="report('overflow')">Outside layout wrapper</button>
+</div>
+<button class="covered" onclick="report('covered')">Covered button</button>
+<div class="covered" id="cover">Occluding panel</div>
+<div id="shadow" style="position:absolute;top:470px"></div>
+<iframe title="Child frame" style="position:absolute;top:570px;width:500px;height:160px"
+ srcdoc="<button onclick='this.textContent=&quot;Frame clicked&quot;'>Frame button</button>"></iframe>
+<script>
+function report(name) { document.getElementById('result').textContent = 'PASS: ' + name; }
+document.getElementById('shadow').attachShadow({mode:'open'}).innerHTML =
+ '<button onclick="this.textContent=\'Shadow clicked\'">Shadow button</button>';
+</script>

@@ -1,12 +1,46 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "core.h"
 #include "platform/web_navigation.h"
+#include "platform/web_hints.h"
 #include <QCoreApplication>
 #include <cstdio>
 #include "../native/kwin/held_scroll.h"
 #include "../src/platform/scroll_policy.h"
 #include "../native/kwin/smooth_scroll.h"
 int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
+    for(auto action:{"click","press","jump","check","select"})require(webClickAction(action),"Explicit default click action omitted");
+    for(auto action:{"doDefault","showContextMenu","scrollDown","focus",""})require(!webClickAction(action),"Generic/scroll action treated as a click");
+    require(webLayoutRole("section")&&webLayoutRole("grouping")&&!webLayoutRole("document web")&&!webLayoutRole("scroll pane"),"Layout wrappers confused with viewport boundaries");
+    AccessibilityCapabilities control;control.enabled=control.visible=true;
+    require(webHintCandidate("link",control)&&!webHintCandidate("grouping",control),"Native link/custom layout distinction lost");
+    control.invokable=true;require(webHintCandidate("grouping",control),"Explicit custom click capability omitted");
+    control.visible=false;require(!webHintCandidate("link",control),"Hidden native link became a hint");
+    control.visible=true;control.enabled=false;require(!webHintCandidate("grouping",control),"Disabled custom action became a hint");
+    for(int capability=0;capability<4;++capability){
+        AccessibilityCapabilities custom;custom.enabled=custom.visible=true;
+        custom.invokable=capability==0;custom.selectable=capability==1;custom.editable=capability==2;custom.adjustable=capability==3;
+        require(webHintCandidate("container",custom),"Normalized native interaction capability was ignored");
+    }
+    AccessibilityCapabilities focusOnly;focusOnly.enabled=focusOnly.visible=focusOnly.focusable=true;
+    require(!webHintCandidate("container",focusOnly),"Focusable layout without an interaction became a hint");
+    auto parent=QRectF(0,0,500,500),wrapper=QRectF(10,10,20,20),outside=QRectF(100,100,60,30);
+    auto layout=webHintGeometry(wrapper,parent,true);
+    require(webHintGeometry(outside,layout.children,false).target==outside,"Positioned child was clipped by its layout parent");
+    auto viewport=webHintGeometry(wrapper,parent,false,true);
+    require(webHintGeometry(wrapper,parent,true,true).children==viewport.children,"Layout evidence overrode a confirmed viewport boundary");
+    require(!webHintGeometry(outside,viewport.children,false).descend,"Positioned child escaped an actual scroll viewport");
+    require(webHintGeometry({},parent,true).children==parent&&!webHintGeometry({},parent,false,true).descend,"Empty layout and empty document used the same clipping policy");
+    // IDs: document=1, target=2, target text=3, sibling occluder=4,
+    // containing group=5, unrelated external node=6.
+    auto valid=[](int node){return node!=0;};auto equal=[](int a,int b){return a==b;};
+    auto ancestor=[](int node){switch(node){case 2:return 5;case 3:return 2;case 4:case 5:return 1;default:return 0;}};
+    auto budget=[]{};
+    require(webHintHit(2,2,1,valid,equal,ancestor,budget)&&webHintHit(2,3,1,valid,equal,ancestor,budget),"Target/descendant hit rejected");
+    require(webHintHit(2,5,1,valid,equal,ancestor,budget)&&webHintHit(2,1,1,valid,equal,ancestor,budget),"Containing provider hit rejected");
+    require(!webHintHit(2,4,1,valid,equal,ancestor,budget)&&!webHintHit(2,6,1,valid,equal,ancestor,budget)&&!webHintHit(2,0,1,valid,equal,ancestor,budget),"Sibling, unrelated or missing hit authorized a click");
+    int checks=0;require(!webHintHit(2,4,1,valid,equal,[](int n){return n;},[&]{++checks;})&&checks<=80,"Cyclic provider ancestry did not terminate");
+    for(auto id:{"google-chrome","chrome-videostew.com__-Default","com.google.Chrome","com.google.Chrome.app.abcdefghijklmnop","org.chromium.Chromium.app.abcdefghijklmnop","chrome.exe"})require(chromiumWebIdentity(id),"Cross-OS Chromium/PWA identity omitted");
+    for(auto id:{"unknown-browser","com.google.chrome.app.","chrome--Default","chrome-app-"})require(!chromiumWebIdentity(id),"Malformed browser identity accepted");
     require(webKeyAction("f")==WebKeyAction::Down&&webKeyAction("d")==WebKeyAction::Up,"Default D/F web scroll bindings incorrect");
     require(webKeyAction("x")==WebKeyAction::Close&&webKeyAction("q")==WebKeyAction::Back,"Close/back bindings incorrect");
     require(webKeyAction("j")==WebKeyAction::None&&webKeyAction("k")==WebKeyAction::None,"Old J/K bindings still intercepted");
@@ -135,7 +169,15 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     changed=context;changed["viewport"]=rectToJson({0,0,1000,720});require(!webContextSafe(changed,client),"Browser chrome included in viewport");
     require(webPageUrl("https://example.org/")&&webPageUrl("file:///tmp/test.html"),"Web document scheme rejected");
     for(auto url:{"chrome://settings","about:preferences","devtools://devtools/","javascript:alert(1)",""})require(!webPageUrl(url),"Browser-internal or unknown page activated mode");
-    require(!supportedWebBrowser({{"app","unknown-browser"}}),"Unknown browser automatically enabled");
+#if defined(Q_OS_LINUX)||defined(Q_OS_MACOS)
+    for(auto app:{"google-chrome","chromium","firefox","whooing-desktop","com.apple.Safari","org.example.embedded-webview"})
+        require(supportedWebBrowser({{"app",app}}),"Web document discovery restricted by application name");
+    require(!supportedWebBrowser({}),"Missing application admitted for discovery");
+    require(!supportedWebBrowser({{"app","whooing-desktop"},{"popup",true}}),"Popup admitted for discovery");
+    require(!supportedWebBrowser({{"app","firefox"},{"menu",true}}),"Menu admitted for discovery");
+#else
+    require(!supportedWebBrowser({{"app","chrome.exe"}}),"Unimplemented Windows web navigation enabled");
+#endif
     require(Config().webAuto,"Requested automatic web navigation default disabled");
     puts("PASS: web context, fresh focus/tab/viewport, scheme allowlist and enabled defaults");return 0;
 }catch(const std::exception &e){fprintf(stderr,"FAIL: %s\n",e.what());return 1;}}

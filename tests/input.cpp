@@ -18,6 +18,10 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     session.cancel();NativeKey expired;expired.code=29;expired.down=true;require(!session.key(expired,800,false),"Expired lease consumed key");expired.down=false;expired.up=true;session.key(expired,830,false);expired.down=true;expired.up=false;session.key(expired,900,false);expired.down=false;expired.up=true;session.key(expired,930,false);require(session.state()==0,"Expired lease armed mode");
     QJsonArray displays{QJsonObject{{"native",rectToJson({-1920,0,1920,1080})},{"logical",rectToJson({-1920,0,1920,1080})}},QJsonObject{{"native",rectToJson({0,0,3840,2160})},{"logical",rectToJson({0,0,1920,1080})}}};
     auto scaled=nativeToLogical({400,200,200,100},displays);require(scaled==QRectF(200,100,100,50),"DPI rectangle mapping failed");require(logicalToNative({250,125},displays)==QPointF(500,250),"DPI point mapping failed");require(nativeToLogical({-1800,100,300,50},displays)==QRectF(-1800,100,300,50),"Negative screen mapping failed");
+    require(accessibleClientAnchor({0,0,1370,890},{45,45,1280,800},{274,114,1280,800}),"Measured CSD client rejected");
+    require(!accessibleClientAnchor({0,0,1370,890},{45,45,1200,800},{274,114,1280,800}),"Wrong client size accepted");
+    require(!accessibleClientAnchor({0,0,1370,890},{145,145,1280,800},{274,114,1280,800}),"Anchor outside root accepted");
+    require(!accessibleClientAnchor({0,0,1370,890},{},{274,114,1280,800}),"Empty client anchor accepted");
     auto doc=documentToViewport({334,65,2226,1375},{239,47,1590,982},{});
     auto button=doc.mapRect(QRectF{422,309,159,78});require(std::abs(button.x()-301.857)<.01&&std::abs(button.y()-221.286)<.01,"Chromium mixed coordinate mapping failed");
     require(documentToViewport({400,200,1800,2400},{300,150,900,500},doc,true)==doc,"Clipped nested document must retain renderer coordinates");

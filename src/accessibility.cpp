@@ -6,6 +6,7 @@
 #include "platform/terminal_capture.h"
 #include "platform/decoration_targets.h"
 #include "platform/web_navigation.h"
+#include "platform/web_hints.h"
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QFile>
@@ -45,6 +46,33 @@ struct Accessibility::Private {
     QTransform webTransform;
     QHash<QString,Ref<AtspiAccessible>> nodes;
     QHash<QString,QTransform> transforms;
+    QHash<QString,QString> customActions;
+    QSet<QString> layoutNodes;
+    QHash<QString,Ref<AtspiAccessible>> targetDocuments;
+    bool webHit(AtspiAccessible *document,const QTransform &transform,const Target &target){
+        auto component=owned(atspi_accessible_get_component_iface(document));if(!component)return false;
+        // Keep the center as the actual click point. A corner-only match must
+        // not authorize clicking an occluder at the center.
+        auto point=transform.inverted().map(target.box.center());
+        auto hit=owned(checked([&](GError **e){return atspi_component_get_accessible_at_point(component.get(),qRound(point.x()),qRound(point.y()),coordinates,e);}));
+        return webHintHit(nodes.value(target.id),hit,owned(static_cast<AtspiAccessible*>(g_object_ref(document))),
+            [](const auto &node){return bool(node);},
+            [](const auto &a,const auto &b){return nodeId(a.get())==nodeId(b.get());},
+            [](const auto &node){return owned(checked([&](GError **e){return atspi_accessible_get_parent(node.get(),e);}));},
+            [this]{check();});
+    }
+    QString primaryClick(AtspiAccessible *node){
+        auto action=owned(atspi_accessible_get_action_iface(node));if(!action)return {};
+        auto count=checked([&](GError **e){return atspi_action_get_n_actions(action.get(),e);});if(!count)return {};
+        auto value=checked([&](GError **e){return atspi_action_get_action_name(action.get(),0,e);});auto name=QString::fromUtf8(value);g_free(value);
+        return webClickAction(name)?name:QString();
+    }
+    bool scrollAction(AtspiAccessible *node){
+        auto action=owned(atspi_accessible_get_action_iface(node));if(!action)return false;
+        auto count=checked([&](GError **e){return atspi_action_get_n_actions(action.get(),e);});
+        for(int i=2;i<std::min(count,16);++i){auto value=checked([&](GError **e){return atspi_action_get_action_name(action.get(),i,e);});auto name=QString::fromUtf8(value);g_free(value);if(name.startsWith("scroll"))return true;}
+        return false;
+    }
     QHash<QString,QString> roleCache;
     QString cachedRole(AtspiAccessible *node){auto id=nodeId(node);auto it=roleCache.constFind(id);if(it!=roleCache.cend())return it.value();auto role=roleName(node);roleCache.insert(id,role);return role;}
     QPointF offset;
@@ -108,7 +136,39 @@ struct Accessibility::Private {
         auto comp=owned(atspi_accessible_get_component_iface(root.get()));require(bool(comp),"활성 창의 접근성 좌표가 없습니다");auto r=nodeBounds(comp.get());
         QRectF match;for(auto key:{"clientBox","box"}){auto b=rectFromJson(window[key]);if(std::abs(b.width()-r.width())<=3&&std::abs(b.height()-r.height())<=3){match=b;break;}}
         diagnostics["accessible_root_box"]=rectToJson(r);errorCode="a11y_geometry_mismatch";
-        require(!match.isEmpty(),"접근성 좌표와 활성 창 배율이 일치하지 않습니다");offset=match.topLeft()-r.topLeft();
+        auto anchor=r;
+        if(match.isEmpty()&&!window["menu"].toBool()&&!window["popup"].toBool()){
+            // GTK client-side decorations may include shadows in the root
+            // extents. Find an actual client-sized layout below that root;
+            // never infer an inset or stretch a mismatched rectangle.
+            struct Candidate {Ref<AtspiAccessible> node;int depth;};
+            QVector<Candidate> pending{{root,0}};int scanned=0;bool ambiguous=false;
+            while(!pending.isEmpty()){
+                check();if(++scanned>100)break;auto item=pending.takeLast();
+                atspi_accessible_clear_cache_single(item.node.get());
+                auto role=cachedRole(item.node.get());
+                if(item.depth){
+                    auto states=owned(atspi_accessible_get_state_set(item.node.get()));
+                    if(!isVisible(states.get()))continue;
+                    if(!QStringList{"panel","filler","root pane","layered pane","scroll pane","viewport","section","grouping"}.contains(role))continue;
+                    auto component=owned(atspi_accessible_get_component_iface(item.node.get()));
+                    if(component){auto box=nodeBounds(component.get());auto client=rectFromJson(window["clientBox"]);
+                        if(accessibleClientAnchor(r,box,client)){
+                            if(!match.isEmpty()&&anchor!=box)ambiguous=true;
+                            match=client;anchor=box;
+                            continue;
+                        }
+                    }
+                }
+                if(item.depth>=4)continue;
+                auto count=childCount(item.node.get());if(count>100){ambiguous=true;break;}
+                for(int j=0;j<count;++j)if(auto c=child(item.node.get(),j))pending.append({c,item.depth+1});
+            }
+            // An incomplete search cannot establish an unambiguous anchor.
+            if(ambiguous||!pending.isEmpty())match={};
+            if(!match.isEmpty())diagnostics["accessible_client_anchor"]=rectToJson(anchor);
+        }
+        require(!match.isEmpty(),"접근성 좌표와 활성 창 배율이 일치하지 않습니다");offset=match.topLeft()-anchor.topLeft();
     }
     QJsonObject webContext(const QJsonObject &window){
         if(!supportedWebBrowser(window)||window["menu"].toBool()||window["popup"].toBool())return {{"safe",false}};
@@ -160,7 +220,7 @@ struct Accessibility::Private {
         webDocument=document;webViewport=viewport;webTransform=transform;return result;
     }
     QJsonObject collect(const QJsonObject &window,bool pageOnly=false,bool chromeOnly=false){
-        if(pageOnly)root=webDocument;else prepare(window);errorCode="accessibility_query_failed";if(!chromeOnly){nodes.clear();transforms.clear();}QVector<Target> targets,bars;QHash<QString,Target> containers,scrolls;QSet<QString> evidence;
+        if(pageOnly)root=webDocument;else prepare(window);errorCode="accessibility_query_failed";if(!chromeOnly){nodes.clear();transforms.clear();customActions.clear();layoutNodes.clear();targetDocuments.clear();}QVector<Target> targets,bars;QHash<QString,Target> containers,scrolls;QSet<QString> evidence;
         const QSet<QString> clicks={"push button","push button menu","button","toggle button","check box","radio button","entry","password text","link","combo box","menu item","check menu item","radio menu item","page tab","spin button"};
         const QSet<QString> scrollRoles={"scroll pane","document web","document frame","document text","viewport"};
         QHash<QString,QVector<Ref<AtspiAccessible>>> branches;bool batched=false;
@@ -173,6 +233,7 @@ struct Accessibility::Private {
             else if(state(rootState.get(),ATSPI_STATE_ENABLED))atspi_state_set_add(required.get(),ATSPI_STATE_ENABLED);
             auto roles=g_array_new(FALSE,FALSE,sizeof(AtspiRole));
             for(auto role:{ATSPI_ROLE_PUSH_BUTTON,ATSPI_ROLE_PUSH_BUTTON_MENU,ATSPI_ROLE_TOGGLE_BUTTON,ATSPI_ROLE_CHECK_BOX,ATSPI_ROLE_RADIO_BUTTON,ATSPI_ROLE_ENTRY,ATSPI_ROLE_PASSWORD_TEXT,ATSPI_ROLE_LINK,ATSPI_ROLE_COMBO_BOX,ATSPI_ROLE_MENU_ITEM,ATSPI_ROLE_CHECK_MENU_ITEM,ATSPI_ROLE_RADIO_MENU_ITEM,ATSPI_ROLE_PAGE_TAB,ATSPI_ROLE_SPIN_BUTTON,ATSPI_ROLE_TABLE_CELL,ATSPI_ROLE_LIST_ITEM,ATSPI_ROLE_TREE_ITEM,ATSPI_ROLE_TABLE_ROW,ATSPI_ROLE_COLUMN_HEADER,ATSPI_ROLE_ROW_HEADER,ATSPI_ROLE_TEXT,ATSPI_ROLE_SCROLL_PANE,ATSPI_ROLE_DOCUMENT_WEB,ATSPI_ROLE_DOCUMENT_FRAME,ATSPI_ROLE_DOCUMENT_TEXT,ATSPI_ROLE_VIEWPORT,ATSPI_ROLE_SCROLL_BAR,ATSPI_ROLE_SECTION})g_array_append_val(roles,role);
+            for(auto role:{ATSPI_ROLE_PANEL,ATSPI_ROLE_GROUPING,ATSPI_ROLE_IMAGE,ATSPI_ROLE_HEADING,ATSPI_ROLE_LABEL,ATSPI_ROLE_LANDMARK,ATSPI_ROLE_CANVAS,ATSPI_ROLE_SLIDER})g_array_append_val(roles,role);
             auto rule=owned(atspi_match_rule_new(required.get(),ATSPI_Collection_MATCH_ALL,nullptr,ATSPI_Collection_MATCH_ALL,roles,ATSPI_Collection_MATCH_ANY,nullptr,ATSPI_Collection_MATCH_ALL,FALSE));g_array_unref(roles);
             GError *error=nullptr;auto matches=atspi_collection_get_matches(collection.get(),rule.get(),ATSPI_Collection_SORT_ORDER_CANONICAL,1500,TRUE,&error);
             std::shared_ptr<GArray> result(matches,[](GArray *array){if(!array)return;for(guint i=0;i<array->len;++i){auto node=g_array_index(array,AtspiAccessible*,i);if(node)g_object_unref(node);}g_array_unref(array);});
@@ -195,15 +256,17 @@ struct Accessibility::Private {
                 batched=true;logEvent("atspi.collection",{{"matches",int(matches->len)},{"ancestors",attached.size()},{"elapsed_ms",timer.elapsed()}},"debug");
             }
         }
-        struct Pending {Ref<AtspiAccessible> node;QStringList ancestors,scrollAncestors;int depth;QRectF clip;QTransform transform;bool insideDocument=false;};
-        QVector<Pending> pending{{root,{},{},0,pageOnly?webViewport:rectFromJson(window["clientBox"]),pageOnly?webTransform:QTransform::fromTranslate(offset.x(),offset.y()),pageOnly}};
+        struct Pending {Ref<AtspiAccessible> node;QStringList ancestors,scrollAncestors;int depth;QRectF clip;QTransform transform;bool insideDocument=false;Ref<AtspiAccessible> document;};
+        QVector<Pending> pending{{root,{},{},0,pageOnly?webViewport:rectFromJson(window["clientBox"]),pageOnly?webTransform:QTransform::fromTranslate(offset.x(),offset.y()),pageOnly,pageOnly?root:Ref<AtspiAccessible>()}};
         while(!pending.isEmpty()){
             check();auto item=pending.takeLast();++visited;auto node=item.node;auto metadataStart=timer.nsecsElapsed();auto states=owned(atspi_accessible_get_state_set(node.get()));
             if(state(states.get(),ATSPI_STATE_DEFUNCT))continue;
             QString role=cachedRole(node.get()),id=nodeId(node.get());metadataNs+=timer.nsecsElapsed()-metadataStart;if(chromeOnly&&role=="document web")continue;
             // Static text cannot be selected by a click hint. Avoid a geometry
             // round trip for every text run on long documents.
-            if(role=="static"||(role=="text"&&!state(states.get(),ATSPI_STATE_EDITABLE)&&childCount(node.get())==0))continue;
+            auto explicitClick=QString();
+            if(item.insideDocument&&!clicks.contains(role)&&!isItemRole(role))explicitClick=primaryClick(node.get());
+            if(explicitClick.isEmpty()&&(role=="static"||(role=="text"&&!state(states.get(),ATSPI_STATE_EDITABLE)&&childCount(node.get())==0)))continue;
             auto comp=owned(atspi_accessible_get_component_iface(node.get()));bool visible=isVisible(states.get());
             if(!visible&&(comp||isItemRole(role))){
                 // Some item views (Dolphin) expose their viewport and offscreen
@@ -223,8 +286,11 @@ struct Accessibility::Private {
                 }
                 logEvent("atspi.subtree_pruned",{{"reason","not_visible"},{"depth",item.depth},{"root",item.depth==0}},"debug");continue;
             }
-            auto clip=item.clip;auto scrollChain=item.scrollAncestors;
+            auto clip=item.clip,childClip=item.clip;auto scrollChain=item.scrollAncestors;
             auto transform=item.transform;
+            const bool layout=webHintLayout(item.insideDocument,role,item.insideDocument&&webLayoutRole(role)&&scrollAction(node.get()));
+            if(layout)layoutNodes.insert(id);
+            auto document=role=="document web"?node:item.document;
             if(comp){auto geometryStart=timer.nsecsElapsed();auto native=nodeBounds(comp.get());geometryNs+=timer.nsecsElapsed()-geometryStart;
                 if(role=="document web"&&item.depth>0&&!native.isEmpty()&&!item.clip.isEmpty()){
                     // Chromium's UI uses logical coordinates while renderer
@@ -235,14 +301,16 @@ struct Accessibility::Private {
                         logEvent("atspi.document_coordinates",{{"source_box",rectToJson(native)},{"viewport",rectToJson(item.clip)},{"scale",transform.m11()}},"debug");
                     }
                 }
-                transforms.insert(id,transform);auto raw=transform.mapRect(native);clip=clipToViewport(raw,item.clip);
+                transforms.insert(id,transform);auto raw=transform.mapRect(native);
+                auto geometry=webHintGeometry(raw,item.clip,layout,role=="document web"||scrollRoles.contains(role));
+                clip=geometry.target;childClip=geometry.children;
                 if(!item.ancestors.isEmpty()&&(isItemRole(role)||scrolls.contains(item.ancestors.last()))){
                     auto parent=item.ancestors.last();
                     if(containers.contains(parent)&&!raw.isEmpty()&&raw.right()>item.clip.left()&&raw.left()<item.clip.right()&&(raw.top()<item.clip.top()-2||raw.bottom()>item.clip.bottom()+2))evidence.insert(parent);
                 }
-                // An empty ancestor intersection prunes the entire subtree. Never
-                // fall back to the larger parent clip when a viewport is offscreen.
-                if(clip.isEmpty()){logEvent("atspi.subtree_pruned",{{"reason","outside_viewport"},{"depth",item.depth}},"debug");continue;}
+                // Viewports clip descendants. Ordinary web layout wrappers do
+                // not: positioned descendants can paint outside their box.
+                if(!geometry.descend){logEvent("atspi.subtree_pruned",{{"reason","outside_viewport"},{"depth",item.depth}},"debug");continue;}
                 if(visible&&isEnabled(states.get())&&clip.width()>=3&&clip.height()>=3){
                     Target t;t.id=id;t.role=role;t.box=clip;t.ancestors=item.ancestors;
                     bool itemClick=isItemRole(role)&&(state(states.get(),ATSPI_STATE_SELECTABLE)||state(states.get(),ATSPI_STATE_EXPANDABLE)||state(states.get(),ATSPI_STATE_FOCUSABLE));
@@ -250,7 +318,10 @@ struct Accessibility::Private {
                         auto cell=owned(atspi_accessible_get_table_cell(node.get()));
                         if(cell){int row=-1,column=-1;checked([&](GError **e){return atspi_table_cell_get_position(cell.get(),&row,&column,e);});itemClick=column==0;}
                     }
-                    const bool clickable=clicks.contains(role)||itemClick||role=="table column header"||role=="table row header"||role=="column header"||role=="row header"||(role=="text"&&state(states.get(),ATSPI_STATE_EDITABLE));
+                    AccessibilityCapabilities capability;capability.enabled=capability.visible=true;capability.invokable=!explicitClick.isEmpty();
+                    capability.selectable=itemClick||role=="table column header"||role=="table row header"||role=="column header"||role=="row header";
+                    capability.editable=role=="text"&&state(states.get(),ATSPI_STATE_EDITABLE);
+                    const bool clickable=item.insideDocument?webHintCandidate(role,capability):clicks.contains(role)||capability.selectable||capability.editable;
                     auto actionStart=timer.nsecsElapsed();bool scrollAction=false;
                     if(scrollRoles.contains(role)||role=="section"||role=="landmark"){
                         auto action=owned(atspi_accessible_get_action_iface(node.get()));
@@ -267,14 +338,14 @@ struct Accessibility::Private {
                     const bool container=scrollRoles.contains(role)||scrollAction||QStringList{"filler","panel","layered pane","tree","table","list"}.contains(role);
                     if(clickable||scrollRoles.contains(role)||scrollAction)t.name=nodeName(node.get());
                     if(clickable||container||role=="scroll bar")nodes.insert(id,node);
-                    if(clickable)targets.append(t);
+                    if(clickable){targets.append(t);if(document)targetDocuments.insert(id,document);if(!explicitClick.isEmpty())customActions.insert(id,explicitClick);}
                     if(container){auto s=t;s.kind="scroll";containers.insert(id,s);}
                     if(scrollRoles.contains(role)||scrollAction){t.kind="scroll";scrolls.insert(id,t);scrollChain.append(id);}
                     if(role=="scroll bar"&&!state(states.get(),ATSPI_STATE_HORIZONTAL)&&(state(states.get(),ATSPI_STATE_VERTICAL)||t.box.height()>t.box.width())){bars.append(t);if(!item.scrollAncestors.isEmpty())evidence.insert(item.scrollAncestors.last());}
                 }
             }
             int count=batched?branches.value(id).size():childCount(node.get());require(count<=1500&&(item.depth<40||!count),"접근성 트리 크기 제한");
-            for(int i=count-1;i>=0;--i){auto c=batched?branches.value(id)[i]:child(node.get(),i);if(c){auto ancestors=item.ancestors;ancestors.append(id);pending.append({c,ancestors,scrollChain,item.depth+1,clip,transform,item.insideDocument||role=="document web"});}}
+            for(int i=count-1;i>=0;--i){auto c=batched?branches.value(id)[i]:child(node.get(),i);if(c){auto ancestors=item.ancestors;ancestors.append(id);pending.append({c,ancestors,scrollChain,item.depth+1,childClip,transform,item.insideDocument||role=="document web",document});}}
         }
         // Virtualized item views can mark all children showing while returning
         // no usable rectangle for offscreen items. Compare the exported direct
@@ -295,19 +366,31 @@ struct Accessibility::Private {
                 }
             }
         }
-        logEvent("atspi.scan_profile",profile(),"debug");check();QJsonArray result;for(auto &t:targets)result.append(t.json());return {{"targets",result},{"visited",visited},{"query_ms",timer.elapsed()}};
+        int occluded=0;QJsonArray result;for(auto &t:targets){
+            if(t.kind=="click"&&targetDocuments.contains(t.id)){
+                auto document=targetDocuments[t.id];
+                if(!webHit(document.get(),transforms.value(nodeId(document.get()),webTransform),t)){++occluded;continue;}
+            }
+            result.append(t.json());
+        }
+        logEvent("atspi.web_hints",{{"occluded",occluded},{"custom_actions",customActions.size()}},"debug");
+        logEvent("atspi.scan_profile",profile(),"debug");check();return {{"targets",result},{"visited",visited},{"query_ms",timer.elapsed()}};
     }
     QJsonObject validate(const QJsonObject &window,const Target &wanted){
         require(nodes.contains(wanted.id)&&bool(root),"대상 캐시가 없습니다. 힌트를 다시 여세요");
         auto node=nodes[wanted.id];auto current=node;auto clip=rectFromJson(window["clientBox"]);QRectF raw;int depth=0;
         while(current){check();atspi_accessible_clear_cache_single(current.get());auto s=owned(atspi_accessible_get_state_set(current.get()));
             auto component=owned(atspi_accessible_get_component_iface(current.get()));
-            if(component){require(isVisible(s.get()),"대상이 표시되지 않습니다");auto r=transforms.value(nodeId(current.get()),QTransform::fromTranslate(offset.x(),offset.y())).mapRect(nodeBounds(component.get()));if(depth==0)raw=r;clip=clipToViewport(r,clip);require(!clip.isEmpty(),"대상이 viewport 밖에 있습니다");}
+            if(component){require(isVisible(s.get()),"대상이 표시되지 않습니다");auto r=transforms.value(nodeId(current.get()),QTransform::fromTranslate(offset.x(),offset.y())).mapRect(nodeBounds(component.get()));if(depth==0)raw=r;
+                const bool layout=depth>0&&layoutNodes.contains(nodeId(current.get()))&&webLayoutRole(cachedRole(current.get()))&&!scrollAction(current.get());
+                auto geometry=webHintGeometry(r,clip,layout,cachedRole(current.get())=="document web");
+                clip=depth==0?geometry.target:geometry.children;require(!clip.isEmpty(),"대상이 viewport 밖에 있습니다");}
             if(depth==0){
                 auto name=nodeName(current.get());
                 bool enabled=isEnabled(s.get()),label=matchesTargetLabel(wanted,name),role=roleName(current.get())==wanted.role;
                 if(!enabled||!label||!role)logEvent("accessibility.target_mismatch",{{"enabled",enabled},{"label_match",label},{"role_match",role}},"debug");
                 require(enabled&&label&&role,"대상이 변경되었습니다");
+                if(customActions.contains(wanted.id))require(primaryClick(current.get())==customActions[wanted.id],"대상의 클릭 동작이 변경되었습니다");
                 if(name!=wanted.name)logEvent("accessibility.tab_label_changed",{},"debug");
             }
             if(nodeId(current.get())==nodeId(root.get()))break;
@@ -315,6 +398,10 @@ struct Accessibility::Private {
         }
         require(bool(current),"대상의 창이 변경되었습니다");auto clipped=raw.intersected(clip);
         require(std::abs(clipped.x()-wanted.box.x())<=2&&std::abs(clipped.y()-wanted.box.y())<=2&&std::abs(clipped.width()-wanted.box.width())<=2&&std::abs(clipped.height()-wanted.box.height())<=2,"대상이 이동했습니다");
+        if(wanted.kind=="click"&&targetDocuments.contains(wanted.id)){
+            auto document=targetDocuments[wanted.id];
+            require(webHit(document.get(),transforms.value(nodeId(document.get()),webTransform),wanted),"대상이 다른 요소에 가려졌습니다");
+        }
         return {{"valid",true},{"query_ms",timer.elapsed()}};
     }
 };

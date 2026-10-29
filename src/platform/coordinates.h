@@ -30,3 +30,10 @@ inline QTransform documentToViewport(const QRectF &native,const QRectF &viewport
     require(scale>=.125&&scale<=8&&std::abs(scale-other)*native.height()<=3,"웹 접근성 좌표 배율을 확인하지 못했습니다");
     return QTransform(scale,0,0,scale,viewport.x()-native.x()*scale,viewport.y()-native.y()*scale);
 }
+
+// A client-side decorated accessibility root can include shadow margins.
+// Accept only a measured inner layout with the native client's dimensions.
+inline bool accessibleClientAnchor(const QRectF &root,const QRectF &inner,const QRectF &client){
+    return !root.isEmpty()&&!inner.isEmpty()&&!client.isEmpty()&&root.contains(inner)
+        &&std::abs(inner.width()-client.width())<=3&&std::abs(inner.height()-client.height())<=3;
+}

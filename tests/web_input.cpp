@@ -47,7 +47,7 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     arm(2000);key(3,"f",true,2010);key(3,"f",false,2011);require(!s.execute("f",5,false,true,{},2020),"Failed query executed command");
     auto back=macWebShortcut(WebKeyAction::Back),prev=macWebShortcut(WebKeyAction::PrevTab),reopen=macWebShortcut(WebKeyAction::Reopen),reload=macWebShortcut(WebKeyAction::Reload);
     require(back.key=="["&&back.command&&!back.alt,"Back mapped to tab navigation");require(prev.control&&prev.shift&&prev.key=="tab","Previous tab chord incorrect");require(reopen.command&&reopen.shift&&reopen.key=="t","Reopen chord incorrect");require(reload.command&&reload.key=="r","Reload chord incorrect");
-    require(supportedWebBrowser(w)&&!supportedWebBrowser({{"app","com.apple.Terminal"}}),"Browser identity missing or too broad");
+    require(supportedWebBrowser(w)&&supportedWebBrowser({{"app","whooing-desktop"}})&&!supportedWebBrowser({{"app","whooing-desktop"},{"menu",true}}),"Embedded document discovery missing or menu admitted");
     // Native hooks can miss releases while disabled or during cancellation.
     QSet<unsigned> physical;s.keyIsDown=[&](unsigned code){return physical.contains(code);};
     physical.insert(4);key(4,"g",true,2100);physical.clear();arm(2110);physical.insert(3);

@@ -1,5 +1,29 @@
 # 검증 기록
 
+## 2026-10-29 · 앱 이름에 의존하지 않는 웹 모드와 CSD 좌표
+
+- 웹 모드 후보 판정은 공통 `web_navigation.h`에서 처리한다. Linux·macOS 모두 앱 이름 제한을 제거하고 실제 웹 문서 ancestry·URL·비편집 포커스·좌표·hit test가 확인된 경우에만 활성화한다. Windows 자동 웹 모드는 기존 미구현 상태를 유지한다.
+- 웹 힌트 후보·레이아웃 clipping·가림 판정은 `web_hints.h`를 통해 Linux AT-SPI·macOS AX·Windows UIA에 공통 적용한다. 네이티브 정보 조회와 입력은 각 OS 어댑터의 역할이다.
+- Whooing에서 root 1370×890과 실제 client 1280×800 불일치를 확인했다. Linux AT-SPI 준비 경로에 측정된 내부 레이아웃으로 client 원점을 확인하는 fallback을 추가했다. 포함 관계·크기 조건은 공통 좌표 헤더에 정의하며 임의 배율이나 여백은 추정하지 않는다. 애매한 후보·초과 탐색은 거부한다.
+- 최종 Linux Release 빌드 및 CTest 12/12 통과, 기본 빌드 스크립트로 실행본 교체 후 systemd 서비스 active/running 확인. Whooing 실제 힌트·클릭과 다른 브라우저 엔진의 웹 모드, macOS·Windows 네이티브 빌드·실기는 미검증이다. 각 OS 검증을 완료했다는 의미가 아니다.
+
+## 2026-10-29 · 웹 인식 정책을 OS 공통 코드로 이동
+
+- `web_hints.h`에 네이티브 컨트롤/명시적 상호작용 후보 판정, 일반 레이아웃과 실제 viewport의 자식 영역 계산, 클릭 중심의 양방향 포함 관계와 탐색 한도를 정의했다. AT-SPI·macOS AX·Windows UIA 수집기 및 클릭 전 검증이 모두 공통 정책을 사용한다.
+- macOS는 AXWebArea와 AXScrollArea, AXGroup 등 네이티브 역할을 공통 의미로 변환한다. Windows는 Chromium/Gecko UIA Document 경계를 확인하고 Invoke 외에도 Toggle·ExpandCollapse·SelectionItem·쓰기 가능한 Value/RangeValue 지원을 공통 능력으로 변환한다. 실제 API 액션을 호출하거나 값을 변경하지 않는다.
+- Chromium/PWA 이름 판정도 공통 함수로 이동해 Linux 앱 ID와 macOS 앱 shim bundle ID를 처리한다. Windows의 기존 단일 키 자동 탐색 미구현과 웹 힌트 인식은 별개다.
+- 공통 회귀 검사에 비활성/숨김/사용자 정의 컨트롤, 부모 밖의 자식과 실제 scroll viewport, 빈 레이아웃과 빈 문서, 자기 자신/자식/부모 hit, 형제 가림, 외부/누락 hit 및 순환 ancestry 종료를 포함했다. macOS/Windows 네이티브 빌드·실기는 각 기기에서 별도로 확인해야 하며 이 Linux 환경의 공통 검사 성공으로 대체하지 않는다.
+- Linux Release 빌드와 CTest 12개 통과. 실제 Chrome 회귀 페이지의 공통 정책 적용 후 조회는 228ms/255ms에 통과했고, 같은 worker의 본문 우선 수집과 7개 컨트롤의 클릭 전 재검증도 모두 통과했다. 검증용 새 탭을 닫고 desk를 종료했다. 최종 검사 후 기본 run.sh로 Linux 실행본을 갱신했다.
+
+## 2026-10-29 · Vimium 원칙을 적용한 Linux 웹 요소 수집
+
+- Vimium 리비전 `5aa29614bf1dce05e0d316f8c38722e17f9b38c3`의 LocalHints와 보이는 사각형 탐색을 검토했다. DOM 확장 코드를 복사하지 않고, 명시적 클릭 동작·레이아웃 부모와 viewport의 구분·hit test 원칙을 AT-SPI 수집기에 적용했다. 상세 출처와 범위는 `docs/web-discovery.md`에 기록했다.
+- 사이트 주소 예외 없이 공통 Linux 수집기에서 사용자 정의 클릭 요소를 포함한다. Chromium이 모든 노드에 공개하는 doDefault/showContextMenu와 clickAncestor는 클릭 근거에서 제외한다. 레이아웃 그룹 밖에 배치된 보이는 자식을 유지하고 실제 스크롤·문서 경계는 유지한다. 클릭 중심의 다른 요소를 확인하면 후보에서 제외하고 클릭 전에도 다시 검사한다.
+- Chromium --app/PWA 창도 기존 문서·URL·편집 포커스 검증 대상으로 포함했다. 기존 Videostew 앱의 web-context가 safe=true이며, 갱신한 실행본의 web.context=body를 확인했다.
+- 실제 Chrome에서 기존 수집기는 onclick 요소를 누락하고 가려진 버튼을 포함했다. `tests/fixtures/web-hints.html`의 수정 후 새로고침·반복 조회는 296ms/289ms에 네이티브·ARIA·onclick, 부모 밖의 버튼, Shadow DOM·iframe을 포함하고 가려진/비활성 버튼을 제외했다. 재실행 가능한 읽기 전용 검사 `scripts/check-web-hints.py`를 추가했다.
+- 실제 Videostew 별도 앱의 본문 우선/전체 조회 모두 좌측 워크스페이스 클릭 영역과 상단 메뉴·링크를 수집했다. 실행 앱의 Ctrl 두 번 트리거로 힌트 81개(600ms)를 표시하고 화면에서 해당 위치를 확인했다. 현재 워크스페이스 AZ 선택은 14ms 재검증과 action.click_sent가 성공했다. desk의 키 계획은 Gikey 클릭에 따른 입력 세대 변경을 감지해 코드 6으로 끝났으며 이를 키 계획 전체 성공으로 기록하지 않는다. 각 화면 검사 직후 desk를 종료했다.
+- Linux Release 빌드와 CTest 12개 통과 후 기본 run.sh로 실행본을 갱신했다. 로그인 시작 선호·기존 사용자 설정·공통 스크롤 정책은 변경하지 않았다. macOS/Windows 네이티브 빌드·실기 및 여러 실서비스에 대한 정량 인식률 측정은 수행하지 않았다.
+
 ## 2026-10-29 · 커서 고정과 기존 휠 처리 경로 보존
 
 - 커서 비이동 수정에서 PointerInterface::sendAxis를 직접 호출한 것은 기존 KWin 입력 처리 경로를 우회하는 회귀였다. 같은 Chrome 테스트 페이지/설정에서 원본 한 번 입력은 SUM 480px, 직접 전달 수정은 SUM 1200px로 재현됐다.
