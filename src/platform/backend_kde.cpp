@@ -90,6 +90,7 @@ Backend::~Backend(){QDBusConnection::sessionBus().disconnect("org.kde.KWin","/Gi
 QJsonObject Backend::snapshot(){return d->snapshot();}
 bool Backend::ready(){return d->call<bool>("Ready");}
 bool Backend::act(const QPointF &p,int wheel,bool newTab){return d->call<bool>("Act",p.x(),p.y(),wheel,newTab);}
+bool Backend::coordinateClick(const QPointF &p){return d->call<bool>("Act",p.x(),p.y(),0,false);}
 void Backend::setWebContext(const QJsonObject &window,const QJsonObject &context){d->call<bool>("SetWebContext",QString::fromUtf8(QJsonDocument(window).toJson(QJsonDocument::Compact)),QString::fromUtf8(QJsonDocument(context).toJson(QJsonDocument::Compact)));}
 bool Backend::webAction(const QString &key,int steps,bool replay,bool discard,const QJsonObject &validation){return d->call<bool>("WebAction",key,steps,replay,discard,QString::fromUtf8(QJsonDocument(validation).toJson(QJsonDocument::Compact)));}
 void Backend::cancel(){d->command("Cancel");}

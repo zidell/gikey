@@ -18,9 +18,11 @@ public:
     virtual void start()=0;
     virtual QJsonObject snapshot()=0;
     virtual bool actuate(const QPointF &point,int wheel,const QJsonObject &expected,bool newTab=false)=0;
+    virtual bool coordinateClick(const QPointF &point,const QJsonObject &expected){return actuate(point,0,expected);}
     virtual bool shortcut(const WebShortcut &,const QJsonObject &){return false;}
     virtual bool replay(const QString &,const QJsonObject &){return false;}
     virtual bool scrollPixels(const QPointF &,int,const QJsonObject &){return false;}
+    virtual bool scrollLines(const QPointF &,int,const QJsonObject &){return false;}
     virtual bool keyIsDown(unsigned){return false;}
 };
 std::unique_ptr<NativePlatform> makeNativePlatform();

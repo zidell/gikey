@@ -11,6 +11,19 @@ struct HintLabelGroup {
     QVector<QRectF> cells;
     QRectF box;
 };
+// Independent compact controls inside a clickable row belong on their actual
+// hit box, not above the row in another control's/title-bar area.
+inline QVector<bool> nestedControlAnchors(const QVector<QRectF> &targets,const QVector<bool> &clicks){
+    QVector<bool> centered(targets.size(),false);
+    for(int i=0;i<targets.size();++i){
+        auto child=targets[i];if(!clicks[i]||child.width()>40||child.height()>40)continue;
+        for(int j=0;j<targets.size();++j){
+            auto parent=targets[j];
+            if(i!=j&&clicks[j]&&parent.width()>2*child.width()&&parent.height()<=2*child.height()&&parent.contains(child)){centered[i]=true;break;}
+        }
+    }
+    return centered;
+}
 // Keep a container and its independent child's labels at their own controls.
 // Some providers expose close buttons as children, others as contained siblings.
 inline QVector<QRectF> separateNestedHintLabels(QVector<QRectF> labels,const QVector<QRectF> &targets,const QVector<bool> &clicks,const QRectF &viewport){
@@ -43,7 +56,7 @@ inline QVector<QRectF> separateNestedHintLabels(QVector<QRectF> labels,const QVe
 }
 // Group visual collisions, never their actions. Member indices retain the
 // original code/target mapping; layout is independent of the typed prefix.
-inline QVector<HintLabelGroup> groupHintLabels(const QVector<QRectF> &labels,const QVector<QRectF> &targets,const QRectF &viewport){
+inline QVector<HintLabelGroup> groupHintLabels(const QVector<QRectF> &labels,const QVector<QRectF> &targets,const QRectF &viewport,const QVector<bool> &centered={}){
     if(labels.isEmpty()||viewport.isEmpty())return {};
     constexpr double gap=3,margin=2;
     auto layout=[&](HintLabelGroup &group){
@@ -52,10 +65,12 @@ inline QVector<HintLabelGroup> groupHintLabels(const QVector<QRectF> &labels,con
         // Resolve the most specific control first. Other controls retain their
         // own horizontal anchors whenever the viewport has room for them.
         auto anchor=std::min_element(group.members.begin(),group.members.end(),[&](int a,int b){
+            bool ac=centered.value(a),bc=centered.value(b);if(ac!=bc)return ac;
             auto aa=targets[a].width()*targets[a].height(),ba=targets[b].width()*targets[b].height();
             if(aa!=ba)return aa<ba;return labels[a].left()!=labels[b].left()?labels[a].left()<labels[b].left():a<b;
         });
         std::rotate(group.members.begin(),anchor,anchor+1);
+        std::stable_partition(group.members.begin(),group.members.end(),[&](int index){return centered.value(index);});
         auto anchorIndex=group.members.first();
         // Preserve each control's x anchor; stagger collisions vertically.
         bool anchored=true;
@@ -67,7 +82,7 @@ inline QVector<HintLabelGroup> groupHintLabels(const QVector<QRectF> &labels,con
             for(auto y:ys){
                 auto candidate=cell;candidate.moveTop(y);
                 if(!viewport.contains(candidate))continue;
-                if(std::any_of(group.members.cbegin(),group.members.cend(),[&](int member){return targets[member].width()<=40&&targets[member].height()<=40&&candidate.adjusted(-3,-3,3,3).contains(targets[member].center());}))continue;
+                if(std::any_of(group.members.cbegin(),group.members.cend(),[&](int member){return !(member==index&&centered.value(index))&&targets[member].width()<=40&&targets[member].height()<=40&&candidate.adjusted(-3,-3,3,3).contains(targets[member].center());}))continue;
                 if(std::any_of(group.cells.cbegin(),group.cells.cend(),[&](QRectF placed){return placed.adjusted(-margin,-margin,margin,margin).intersects(candidate);}))continue;
                 group.cells.append(candidate);found=true;break;
             }

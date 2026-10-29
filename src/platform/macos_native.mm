@@ -4,6 +4,8 @@
 #include <IOKit/hidsystem/IOLLEvent.h>
 #include "native.h"
 #include "mac_ax.h"
+#include "point_guard.h"
+#include "mac_scroll.h"
 #include <QSet>
 namespace {
 constexpr int64_t marker=0x47495649;
@@ -92,6 +94,27 @@ public:
         for(CGKeyCode key:{54,55,56,60,58,61,59,62})if(CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState,key))return false;
         return true;
     }
+    bool coordinateClick(const QPointF &point,const QJsonObject &expected) override {
+        if(!plainWindow(expected))return false;
+        CFRef<CFArrayRef> list(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly|kCGWindowListExcludeDesktopElements,kCGNullWindowID));
+        if(!list)return false;QVector<NativeWindowHit> hits;
+        for(CFIndex i=0;i<CFArrayGetCount(list.get());++i){
+            auto info=(CFDictionaryRef)CFArrayGetValueAtIndex(list.get(),i);int pid=0,id=0;double alpha=1;CGRect box{};
+            auto owner=(CFNumberRef)CFDictionaryGetValue(info,kCGWindowOwnerPID),number=(CFNumberRef)CFDictionaryGetValue(info,kCGWindowNumber);
+            if(!owner||!number||!CFNumberGetValue(owner,kCFNumberIntType,&pid)||!CFNumberGetValue(number,kCFNumberIntType,&id)||!CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)CFDictionaryGetValue(info,kCGWindowBounds),&box))continue;
+            if(auto a=(CFNumberRef)CFDictionaryGetValue(info,kCGWindowAlpha))CFNumberGetValue(a,kCFNumberDoubleType,&alpha);
+            hits.append({QString::number(id),pid,{box.origin.x,box.origin.y,box.size.width,box.size.height},alpha});
+        }
+        if(!coordinateHitMatches(expected,point,hits,int(getpid())))return false;
+        CFRef<CGEventSourceRef> source(CGEventSourceCreate(kCGEventSourceStatePrivate));if(!source)return false;
+        CGPoint p{point.x(),point.y()};
+        CFRef<CGEventRef> move(CGEventCreateMouseEvent(source.get(),kCGEventMouseMoved,p,kCGMouseButtonLeft));
+        CFRef<CGEventRef> down(CGEventCreateMouseEvent(source.get(),kCGEventLeftMouseDown,p,kCGMouseButtonLeft));
+        CFRef<CGEventRef> up(CGEventCreateMouseEvent(source.get(),kCGEventLeftMouseUp,p,kCGMouseButtonLeft));
+        if(!move||!down||!up||!plainWindow(expected))return false;
+        for(auto e:{move.get(),down.get(),up.get()}){CGEventSetFlags(e,0);CGEventSetIntegerValueField(e,kCGEventSourceUserData,marker);CGEventPost(kCGSessionEventTap,e);}
+        return true;
+    }
     bool keyIsDown(unsigned code) override {
         auto raw=CGKeyCode(code==29?55:code==97?54:code>=4096?code-4096:128);
         // Caps Lock's toggle state must not look like a permanently held chord.
@@ -118,7 +141,9 @@ public:
         }
         return true;
     }
-    bool scrollPixels(const QPointF &point,int pixels,const QJsonObject &expected) override {
+    bool scrollPixels(const QPointF &point,int pixels,const QJsonObject &expected) override {return webWheel(point,pixels,expected,kCGScrollEventUnitPixel);}
+    bool scrollLines(const QPointF &point,int lines,const QJsonObject &expected) override {return webWheel(point,lines,expected,kCGScrollEventUnitLine);}
+    bool webWheel(const QPointF &point,int amount,const QJsonObject &expected,CGScrollEventUnit unit){
         if(!plainWindow(expected)||!rectFromJson(expected["clientBox"]).contains(point))return false;
         // The worker revalidates the document/hit point independently. At frame
         // cadence only inspect CG metadata: synchronous AX IPC would stall it.
@@ -138,10 +163,9 @@ public:
             covered=owner!=expected["pid"].toInt()||QString::number(id)!=expected["id"].toString();break;
         }
         if(covered)return false;
-        CFRef<CGEventSourceRef> source(CGEventSourceCreate(kCGEventSourceStatePrivate));CGPoint p{point.x(),point.y()};
-        CFRef<CGEventRef> move(CGEventCreateMouseEvent(source.get(),kCGEventMouseMoved,p,kCGMouseButtonLeft));CFRef<CGEventRef> wheel(CGEventCreateScrollWheelEvent(source.get(),kCGScrollEventUnitPixel,1,-pixels));
-        if(!move||!wheel)return false;CGEventSetLocation(wheel.get(),p);
-        for(auto event:{move.get(),wheel.get()}){CGEventSetIntegerValueField(event,kCGEventSourceUserData,marker);CGEventPost(kCGSessionEventTap,event);}
+        CFRef<CGEventSourceRef> source(CGEventSourceCreate(kCGEventSourceStatePrivate));if(!source)return false;
+        auto wheel=macWebWheelEvent(source.get(),point,amount,unit);if(!wheel)return false;
+        CGEventPost(kCGSessionEventTap,wheel.get());
         return true;
     }
 };
