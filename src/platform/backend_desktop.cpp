@@ -23,7 +23,7 @@ struct Backend::Private {
         web.emitKey=[this](QString key){session.emitEvent("web-key",key);};
         web.shortcut=[this](const WebShortcut &key,const QJsonObject &w){return platform->shortcut(key,w);};
         web.replay=[this](const QString &text,const QJsonObject &w){return platform->replay(text,w);};
-        web.scroll=[this](const QPointF &point,int amount,const QJsonObject &w,bool pixels){return pixels?platform->scrollPixels(point,amount,w):platform->actuate(point,amount,w);};
+        web.scroll=[this](const QPointF &point,int amount,const QJsonObject &w,bool pixels){return pixels?platform->scrollPixels(point,amount,w):platform->scrollLines(point,amount,w);};
         if(!ro){
             platform->onKey=[this](const NativeKey &key){
                 if(web.key(key,clock.elapsed(),lease.elapsed()<=2000,session.state()!=0))return true;
@@ -43,6 +43,10 @@ bool Backend::ready(){return d->session.ready();}
 bool Backend::act(const QPointF &point,int wheel,bool newTab){
     if(!d->session.actAllowed()||!d->platform->actuate(point,wheel,d->session.observation(),newTab))return false;
     if(wheel)d->session.scrolled();else d->session.clicked();return true;
+}
+bool Backend::coordinateClick(const QPointF &point){
+    if(!d->session.actAllowed()||!d->platform->coordinateClick(point,d->session.observation()))return false;
+    d->session.clicked();return true;
 }
 void Backend::setWebContext(const QJsonObject &w,const QJsonObject &context){d->web.setContext(w,context,d->clock.elapsed(),d->session.state()!=0);}
 bool Backend::webAction(const QString &key,int steps,bool replay,bool discard,const QJsonObject &validation){return d->web.execute(key,steps,replay,discard,validation,d->clock.elapsed());}

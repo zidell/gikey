@@ -4,6 +4,7 @@
 #include "backend.h"
 #include "overlay.h"
 #include "web_navigator.h"
+#include "coordinate_grid.h"
 #include <QElapsedTimer>
 #include <QProcess>
 #include <QSystemTrayIcon>
@@ -39,6 +40,7 @@ class App:public QObject {
     QByteArray buffer;
     QJsonObject window;
     QVector<Target> targets;
+    CoordinateGrid coordinateGrid;
     QString prefix,currentRequestId,stagedRequestId;
     quint64 requestSequence=0,noticeGeneration=0;
     bool noticeVisible=false,newTab=false;

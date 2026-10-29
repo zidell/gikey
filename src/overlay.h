@@ -12,6 +12,7 @@ class Overlay:public QWidget {
     QString prefix,status;
     std::optional<Target> selected;
     bool demo=false,newTab=false;
+    std::optional<QRectF> coordinateRegion;
     struct LabelLayout;
     std::unique_ptr<LabelLayout> layout;
     bool layoutDirty=true;
@@ -23,4 +24,5 @@ public:
     ~Overlay() override;
     void display(const QVector<Target> &items,const QString &prefix,const QString &status,const std::optional<Target> &selected={},bool newTab=false);
     void clear();
+    void displayCoordinates(const QRectF &region,const QVector<Target> &cells,const QString &prefix,const QString &status);
 };

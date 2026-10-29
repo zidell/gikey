@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "overlay.h"
 #include "hint_layout.h"
+#include "coordinate_grid.h"
 #include <QApplication>
 #include <cstdio>
 static void check(bool value,const char *message){if(!value)throw std::runtime_error(message);}
@@ -34,13 +35,20 @@ int main(int argc,char **argv){
         check(QRectF(0,0,800,600).contains(clipped[0]),"Partially visible container moved its label offscreen");
         // Real tab/close rectangles collected from Terminal.app and Ghostty.
         // Render-only geometry checks do not activate either application.
-        for(auto pair:QVector<QPair<QRectF,QRectF>>{{{1052,582,715,28},{1055,587,18,18}},{{757,86,604,28},{761,91,18,18}}}){
+        for(auto pair:QVector<QPair<QRectF,QRectF>>{{{1052,582,715,28},{1055,587,18,18}},{{757,86,604,28},{761,91,18,18}},{{1125,551,469,42},{1573,562,20,20}}}){
             auto parent=pair.first,child=pair.second;
             QVector<QRectF> labels{{parent.left(),parent.top(),24,18},{child.center().x()-12,child.top()-9,24,18}};
             auto result=separateNestedHintLabels(labels,{parent,child},{true,true},{0,0,3008,1692});
-            check(result[0].center().x()==parent.center().x(),"Real terminal tab's title hint did not stay on its title");
+            check(parent.contains(result[0])&&!result[0].intersects(result[1]),"Real tab's title hint did not stay separate inside its own tab");
             check(result[1].center().x()==child.center().x()&&result[1]==labels[1],"Real terminal close hint drifted away from its X");
             check(groupHintLabels(result,{parent,child},{0,0,3008,1692}).size()==2,"Real terminal title hint was grouped at its close button");
+            auto anchored=nestedControlAnchors({parent,child},{true,true});
+            check(!anchored[0]&&anchored[1],"Nested close button did not receive an exact center anchor");
+            labels[1].moveCenter(child.center());
+            result=separateNestedHintLabels(labels,{parent,child},{true,true},{0,0,3008,1692});
+            auto exact=groupHintLabels(result,{parent,child},{0,0,3008,1692},anchored);
+            auto cell=std::find_if(exact.cbegin(),exact.cend(),[](auto &g){return g.members.contains(1);});
+            check(cell!=exact.cend()&&cell->cells[cell->members.indexOf(1)].center()==child.center(),"Close label is above its X rather than on the X");
         }
         auto edge=groupHintLabels({{0,0,24,18},{15,0,24,18}},{{4,4,16,16},{19,4,16,16}},{0,0,100,100});
         check(edge.size()==1&&edge[0].cells[0].left()==0&&edge[0].cells[1].left()==15,"Screen-edge grouping lost individual x anchors");
@@ -79,11 +87,20 @@ int main(int argc,char **argv){
         check(compact.pixelColor(305,52)==compact.pixelColor(20,20),"Small toolbar hint still covers the lower half of the icon");
         Target tab=small,close=small;tab.id="tab";tab.role="page tab";tab.box=QRectF(origin.x()+300,origin.y()+40,100,32);tab.code="qa";
         close.id="close";close.box=QRectF(origin.x()+300,origin.y()+44,16,16);close.code="qw";
-        auto colorBounds=[&](const QImage &image){QRect found;for(int y=10;y<44;++y)for(int x=260;x<400;++x)if(image.pixelColor(x,y)==cfg.clickColor)found=found.united(QRect(x,y,1,1));return found;};
-        o.display({tab,close},"","");q.processEvents();auto grouped=o.grab().toImage();auto both=colorBounds(grouped);
+        auto closeBounds=[&](const QImage &image){QRect found;for(int y=44;y<64;++y)for(int x=290;x<328;++x)if(image.pixelColor(x,y)==cfg.clickColor)found=found.united(QRect(x,y,1,1));return found;};
+        o.display({tab,close},"","");q.processEvents();auto grouped=o.grab().toImage();
+        check(grouped.pixelColor(308,52)!=grouped.pixelColor(20,20),"Nested close badge is missing from the actual X center");
         check(grouped.pixelColor(390,56)==grouped.pixelColor(20,20),"Group still draws a leader line across the tab");
-        o.display({tab,close},"qw","");q.processEvents();auto filtered=colorBounds(o.grab().toImage());
-        check(!both.isEmpty()&&!filtered.isEmpty()&&filtered.left()==both.left()&&filtered.top()==both.top()&&filtered.width()<both.width(),"Prefix filtering moved the first grouped hint or kept a nonmatching code");
+        o.display({tab,close},"qw","");q.processEvents();auto filtered=o.grab().toImage();
+        check(!closeBounds(grouped).isEmpty()&&closeBounds(grouped)==closeBounds(filtered),"Prefix filtering moved the close hint off its X");
+        check(filtered.pixelColor(350,45)==filtered.pixelColor(20,20),"Prefix retained the title hint");
+        CoordinateGrid pointGrid;pointGrid.start({origin.x()+40.,origin.y()+100.,360,300},cfg.alphabet);
+        o.displayCoordinates(pointGrid.region(),pointGrid.cells(),"","");q.processEvents();auto coarse=o.grab().toImage();
+        check(coarse.pixelColor(41,140)==cfg.scrollColor,"Coordinate region outline missing");
+        for(int i=0;i<3;++i)check(pointGrid.choose(pointGrid.cells()[4].code),"Coordinate center refinement failed");
+        o.displayCoordinates(pointGrid.region(),pointGrid.cells(),"","");q.processEvents();auto fine=o.grab().toImage();QRect badges;
+        for(int y=0;y<fine.height();++y)for(int x=0;x<fine.width();++x)if(fine.pixelColor(x,y)==cfg.clickColor)badges=badges.united(QRect(x,y,1,1));
+        check(badges.width()>=120&&badges.height()>=90,"Fine coordinate labels collapsed into unreadable tiny cells");
         o.clear();q.processEvents();auto cleared=o.grab().toImage();
         check(o.isVisible(),"surface unmapped on cancel (would cause compositor animation)");
         check(cleared.pixelColor(101,200)==cleared.pixelColor(20,20),"old border not cleared");

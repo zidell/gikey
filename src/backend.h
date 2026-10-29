@@ -14,6 +14,7 @@ public:
     QJsonObject snapshot();
     bool ready();
     bool act(const QPointF &point,int wheel,bool newTab=false);
+    bool coordinateClick(const QPointF &point);
     void setWebContext(const QJsonObject &window,const QJsonObject &context);
     bool webAction(const QString &key,int steps,bool replay=false,bool discard=false,const QJsonObject &validation={});
     void cancel();
