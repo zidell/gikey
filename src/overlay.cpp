@@ -60,7 +60,7 @@ void Overlay::rebuildLabels(){
         auto r=t.box.translated(offset);bool scroll=t.kind=="scroll";
         bool compact=!scroll&&(t.role=="title bar button"||(r.width()<=40&&r.height()<=40));
         double x=scroll?r.right()-tw-3:r.left(),y=r.top();
-        if(compact){x=r.center().x()-tw/2;y=r.top()-th/2;}
+        if(compact){x=r.center().x()-tw/2;y=std::min(r.top()-th/2,r.center().y()-2-th);}
         desired.append({std::clamp(x,0.,std::max(0.,width()-tw)),std::clamp(y,0.,std::max(0.,height()-th)),tw,th});
         boxes.append(r);clicks.append(!scroll);layout->labels.append(std::move(label));
     }

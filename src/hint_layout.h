@@ -19,7 +19,7 @@ inline QVector<bool> nestedControlAnchors(const QVector<QRectF> &targets,const Q
         auto child=targets[i];if(!clicks[i]||child.width()>40||child.height()>40)continue;
         for(int j=0;j<targets.size();++j){
             auto parent=targets[j];
-            if(i!=j&&clicks[j]&&parent.width()>2*child.width()&&parent.height()<=2*child.height()&&parent.contains(child)){centered[i]=true;break;}
+            if(i!=j&&clicks[j]&&parent.width()>2*child.width()&&parent.height()<=2*child.height()+8&&parent.contains(child)){centered[i]=true;break;}
         }
     }
     return centered;

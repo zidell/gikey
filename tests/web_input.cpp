@@ -5,6 +5,9 @@
 int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     Config cfg;WebInputSession s(cfg);
     QJsonObject w{{"id","1"},{"pid",42},{"app","com.google.Chrome"},{"box",rectToJson({0,0,900,700})},{"clientBox",rectToJson({0,0,900,700})}};
+#ifdef Q_OS_LINUX
+    w["app"]="google-chrome";
+#endif
     QJsonObject body{{"safe",true},{"focus","body"},{"document","page"},{"viewport",rectToJson({0,100,900,600})},{"scrollPoint",QJsonArray{875,400}}};
     QJsonObject editor{{"safe",false},{"textInput",true},{"focus","editor"}};
     QStringList emitted,replayed;QVector<WebShortcut> chords;QVector<QPair<int,bool>> wheels;
@@ -16,13 +19,20 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     require(!key(3,"f",true,0)&&!key(3,"f",false,1),"Inactive mode captured typing");
     auto arm=[&](qint64 now){s.setContext(w,body,now);};
     arm(10);require(key(3,"f",true,20)&&emitted.last()=="f","Body F not captured");require(key(3,"f",false,21),"Owned keyup leaked");
-    require(s.execute("f",5,false,false,body,30)&&wheels.last()==qMakePair(5,false),"Released tap did not scroll once");
-    arm(40);s.tick(500,true,false);require(emitted.size()==1,"Released key repeated");
+    require(s.execute("f",5,false,false,body,30)&&wheels.isEmpty(),"Tap emitted an initial wheel jump");
+    arm(40);for(int t=48;t<=240;t+=8)s.tick(t,true,false);
+    int tapPixels=0;for(auto wheel:wheels){require(wheel.second,"Tap used discrete wheel jumps");tapPixels+=wheel.first;}
+    require(tapPixels==5*48,"Released tap did not complete configured distance");
+    s.tick(500,true,false);require(emitted.size()==1,"Completed tap repeated");
     arm(510);key(3,"f",true,520);require(s.execute("f",5,false,false,body,530),"Held initial F failed");arm(540);
-    auto beforeFrames=wheels.size();s.tick(701,true,false);require(emitted.last()=="f"&&s.execute("f",5,false,false,body,710)&&wheels.size()==beforeFrames,"Hold validation emitted a page jump");arm(720);s.tick(726,true,false);
-    require(wheels.last()==qMakePair(19,true),"Held movement was not a small frame-sized delta");
-    key(2,"d",true,730);require(s.execute("d",5,false,false,body,740)&&wheels.last().first==-5,"Overlapping D did not reverse");arm(750);key(2,"d",false,760);s.tick(761,true,false);
-    require(s.execute("f",5,false,false,body,770),"Releasing D did not revalidate held F");arm(780);s.tick(786,true,false);require(wheels.last()==qMakePair(19,true),"Resumed F jumped instead of scrolling continuously");key(3,"f",false,790);auto stopped=wheels.size();s.tick(806,true,false);require(wheels.size()==stopped,"Motion continued after key release");s.cancel();
+    auto beforeFrames=wheels.size();s.tick(546,true,false);
+    require(wheels.size()>beforeFrames&&wheels.last().second&&wheels.last().first>0&&wheels.last().first<100,"Initial held movement was not frame-sized");
+    s.tick(710,true,false);beforeFrames=wheels.size();require(emitted.last()=="f"&&s.execute("f",5,false,false,body,720)&&wheels.size()==beforeFrames,"Hold validation emitted a page jump");arm(730);s.tick(738,true,false);
+    key(2,"d",true,740);require(s.execute("d",5,false,false,body,750),"Overlapping D validation failed");arm(760);s.tick(768,true,false);
+    require(wheels.last().first<0&&wheels.last().second,"Overlapping D did not reverse smoothly");
+    key(2,"d",false,950);s.tick(951,true,false);
+    require(s.execute("f",5,false,false,body,960),"Releasing D did not revalidate held F");arm(970);s.tick(978,true,false);require(wheels.last().first>0&&wheels.last().second,"Resumed F failed");
+    key(3,"f",false,1000);auto stopped=wheels.size();s.tick(1008,true,false);require(wheels.size()==stopped,"Motion continued after long release");s.cancel();
     // A stale body poll must not eat the start of typing in a newly focused editor.
     arm(800);key(3,"f",true,810);key(3,"f",false,811);key(2,"d",true,812);key(2,"d",false,813);key(4,"g",true,814);key(4,"g",false,815);
     require(s.execute("f",5,true,false,editor,820)&&replayed.join("")=="fdg","Editor fallback lost or reordered typing");s.setContext({},{{"stop_hold",true}},830);
@@ -43,7 +53,7 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     physical.insert(4);key(4,"g",true,2100);physical.clear();arm(2110);physical.insert(3);
     require(key(3,"f",true,2120),"Missed unowned keyup blocked a new command");
     require(s.execute("f",5,false,false,body,2130),"Reconciled command was rejected");arm(2140);
-    physical.clear();s.tick(2300,true,false);require(s.execute("f",5,false,false,body,2310),"Suppressed held key was mistaken for a released key");
+    physical.clear();s.tick(2310,true,false);require(s.execute("f",5,false,false,body,2320),"Suppressed held key was mistaken for a released key");
     s.cancel();auto afterRelease=wheels.size();s.tick(2500,true,false);require(wheels.size()==afterRelease,"Hook/window cancellation kept motion alive");
     arm(2510);physical.insert(3);require(key(3,"f",true,2520)&&s.execute("f",5,false,false,body,2530),"New keydown was swallowed by stale ownership");key(3,"f",false,2540);physical.clear();
     puts("PASS: Mac web ownership, tap/hold/reversal/release, editor replay, queues, modifiers, leases, hints and window boundaries");return 0;

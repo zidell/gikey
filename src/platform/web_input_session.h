@@ -2,7 +2,7 @@
 #pragma once
 #include "native.h"
 #include "../../native/kwin/held_scroll.h"
-#include "../../native/kwin/smooth_scroll.h"
+#include "scroll_policy.h"
 #include <QHash>
 #include <QSet>
 
@@ -14,7 +14,10 @@ class WebInputSession {
     PendingWebCommand pending;
     WebInputQueue queued;
     HeldScroll held;
-    SmoothScroll motion;
+    ScrollPolicy motion;
+    qint64 motionUntil=0,motionCheck=0;
+    int motionSteps=0;
+    double pixelRemainder=0;
     QJsonObject motionContext;
     QHash<unsigned,QString> letters;
     QSet<unsigned> pressed,owned;

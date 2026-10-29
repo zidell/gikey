@@ -54,6 +54,16 @@ inline QVector<QRect> terminalPaneFrames(const QImage &input,bool requireLayout=
         if(!split)frames.append(frame);
     }
     if(frames.isEmpty()||frames.size()>32)return {};
+    // TUI notices and dialogs can draw complete rectangles inside a pane.
+    // They are content, not competing tiled panes. Keep the enclosing frame;
+    // partial overlaps still fail the layout check below.
+    QVector<QRect> outerFrames;
+    for(int i=0;i<frames.size();++i){
+        bool nested=false;
+        for(int j=0;j<frames.size();++j)if(i!=j&&frames[j].adjusted(4,4,-4,-4).contains(frames[i])){nested=true;break;}
+        if(!nested)outerFrames.append(frames[i]);
+    }
+    frames=outerFrames;
     qint64 area=0;
     for(int i=0;i<frames.size();++i){area+=qint64(frames[i].width())*frames[i].height();
         for(int j=0;j<i;++j)if(frames[i].adjusted(3,3,-3,-3).intersects(frames[j].adjusted(3,3,-3,-3)))return {};

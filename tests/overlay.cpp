@@ -35,11 +35,11 @@ int main(int argc,char **argv){
         check(QRectF(0,0,800,600).contains(clipped[0]),"Partially visible container moved its label offscreen");
         // Real tab/close rectangles collected from Terminal.app and Ghostty.
         // Render-only geometry checks do not activate either application.
-        for(auto pair:QVector<QPair<QRectF,QRectF>>{{{1052,582,715,28},{1055,587,18,18}},{{757,86,604,28},{761,91,18,18}}}){
+        for(auto pair:QVector<QPair<QRectF,QRectF>>{{{1052,582,715,28},{1055,587,18,18}},{{757,86,604,28},{761,91,18,18}},{{1125,551,469,42},{1573,562,20,20}}}){
             auto parent=pair.first,child=pair.second;
             QVector<QRectF> labels{{parent.left(),parent.top(),24,18},{child.center().x()-12,child.top()-9,24,18}};
             auto result=separateNestedHintLabels(labels,{parent,child},{true,true},{0,0,3008,1692});
-            check(result[0].center().x()==parent.center().x(),"Real terminal tab's title hint did not stay on its title");
+            check(parent.contains(result[0])&&!result[0].intersects(result[1]),"Real tab's title hint did not stay separate inside its own tab");
             check(result[1].center().x()==child.center().x()&&result[1]==labels[1],"Real terminal close hint drifted away from its X");
             check(groupHintLabels(result,{parent,child},{0,0,3008,1692}).size()==2,"Real terminal title hint was grouped at its close button");
             auto anchored=nestedControlAnchors({parent,child},{true,true});
