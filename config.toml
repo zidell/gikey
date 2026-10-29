@@ -22,7 +22,7 @@ trigger = 'double_ctrl'
 
 [scroll]
 down = 'f'
-steps = 5
+steps = 10
 up = 'd'
 
 [timing]

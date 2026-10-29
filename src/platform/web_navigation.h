@@ -46,8 +46,7 @@ struct PendingWebCommand {
     void redirectScroll(const QString &value){scrollKey=value;originalText+=value;}
     QString effective(const QString &heldKey) const {
         if(!isScroll())return key;
-        if(!heldKey.isEmpty())return heldKey;
-        return originalText.isEmpty()?QString():scrollKey;
+        return heldKey;
     }
 };
 // Keep rapid keystrokes in order until a fresh focus check classifies them.

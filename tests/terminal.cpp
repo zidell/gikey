@@ -32,6 +32,14 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     require(!snapshot.validate(window,cached[0],QImage()),"Failed fresh capture passed validation");
     auto forged=cached[0];forged.box.translate(10,0);require(!snapshot.validate(window,forged,image),"Forged pane geometry bypassed snapshot");
     require(!snapshot.validate(window,cached[0],image.scaled(1600,1200)),"Changed screenshot scale passed focused validation");
+    QImage notice=image;
+    {QPainter p(&notice);p.setPen(Qt::gray);p.drawRect(425,100,350,160);}
+    auto withNotice=terminalPaneTargets(window,notice);
+    require(withNotice.size()==panes.size(),"Nested TUI notice discarded the pane layout");
+    for(int i=0;i<panes.size();++i)require(withNotice[i].id==panes[i].id,"TUI notice changed pane identity");
+    require(snapshot.validate(window,cached[1],notice),"Nested notice blocked fresh pane validation");
+    TerminalPaneSnapshot noticeSnapshot;auto noticeCached=noticeSnapshot.collect(window,notice);
+    require(noticeSnapshot.validate(window,noticeCached[1],image),"Dismissed notice invalidated the enclosing pane");
     QImage split=image;{QPainter p(&split);p.setPen(Qt::gray);p.drawLine(210,20,210,580);}
     require(!snapshot.validate(window,cached[0],split),"New vertical split passed old pane validation");
     QImage blank(800,600,QImage::Format_RGB32);blank.fill(Qt::black);require(terminalPaneTargets(window,blank).isEmpty(),"Blank terminal generated pane hints");

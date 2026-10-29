@@ -12,7 +12,7 @@ struct Config {
     QString webUp="d",webDown="f",webClose="x",webBack="q",webPrevTab="w",webNextTab="e",webReopen="t",webReload="r";
     QString triggerLabel="Ctrl";
     QString alphabet="asdfgqwertzxcvb", side="either", up="d", down="f";
-    int tapMs=400,holdMs=220,timeoutMs=4500,steps=5,fontSize=10,paddingX=4,paddingY=4,borderWidth=2;
+    int tapMs=400,holdMs=220,timeoutMs=4500,steps=10,fontSize=10,paddingX=4,paddingY=4,borderWidth=2;
     double matchedOpacity=.3;
     QColor clickColor="#ffdf64",scrollColor="#69c9ff";
     static Config load(const QString &path);

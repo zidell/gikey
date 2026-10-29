@@ -55,7 +55,7 @@ int main(int argc,char **argv){
         check(clipToViewport(QRectF(10,20,100,30),QRectF()).isEmpty(),"empty ancestor expanded");
         puts("PASS: partial/offscreen/nested/empty viewport clipping");
         QTemporaryDir dir;auto path=dir.path()+"/config.toml";auto write=[&](QByteArray s){QFile f(path);check(f.open(QIODevice::WriteOnly|QIODevice::Truncate),"test file failed");f.write(s);f.close();};
-        write("");auto defaults=Config::load(path);check(defaults.webAuto&&defaults.tapMs==400&&defaults.steps==5&&defaults.fontSize==10&&defaults.paddingX==4&&defaults.paddingY==4,"Current preferences not used for missing config values");
+        write("");auto defaults=Config::load(path);check(defaults.webAuto&&defaults.tapMs==400&&defaults.steps==10&&defaults.fontSize==10&&defaults.paddingX==4&&defaults.paddingY==4,"Current preferences not used for missing config values");
         write("trigger='double_ctrl'\nalphabet='qwerasdfzxcv'\n[scroll]\nup='d'\ndown='f'\n[appearance]\nfont_size=10\nmatched_opacity=0.3\n");
         auto config=Config::load(path);check(config.fontSize==10&&config.up=="d"&&config.down=="f","config defaults failed");
         write("[scroll]\nup='a'\ndown='s'\n");auto inherited=Config::load(path);check(inherited.webUp=="a"&&inherited.webDown=="s","Existing scroll preferences not inherited for missing web keys");

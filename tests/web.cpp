@@ -4,6 +4,7 @@
 #include <QCoreApplication>
 #include <cstdio>
 #include "../native/kwin/held_scroll.h"
+#include "../src/platform/scroll_policy.h"
 int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     require(webKeyAction("f")==WebKeyAction::Down&&webKeyAction("d")==WebKeyAction::Up,"Default D/F web scroll bindings incorrect");
     require(webKeyAction("x")==WebKeyAction::Close&&webKeyAction("q")==WebKeyAction::Back,"Close/back bindings incorrect");
@@ -32,6 +33,35 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     auto reloadChord=linuxWebShortcut(WebKeyAction::Reload);require(reloadChord.key=="r"&&reloadChord.control&&!reloadChord.shift&&!reloadChord.alt,"Reload chord incorrect");
     require(webKeyAction("u","k","j","c","b","a","s","r","u")==WebKeyAction::Reload,"Custom reload key ignored");
     queued.append("r");require(queued.takeText(false).isEmpty()&&queued.takeCommand()=="r","Reload key leaked to the page");
+    auto distance=[](int steps,int direction){ScrollPolicy motion;motion.press(33,direction,0);int total=0;for(int frame=1;frame<=125;++frame)total+=motion.frame(steps,frame*8);return total;};
+    require(std::abs(distance(3,1)-2000)<=1,"Smooth hold speed lost configured distance");
+    require(std::abs(distance(6,1)-2*distance(3,1))<=1,"Scroll amount does not scale held speed");
+    require(distance(1,-1)==-distance(1,1),"Smooth scrolling differs by direction");
+    ScrollPolicy delayed;delayed.press(33,1,0);require(delayed.frame(3,1000)<=64,"Delayed frame caused catch-up burst");
+    require(delayed.frame(3,1000)==0,"Zero-time frame moved");
+    for(int steps:{1,3,9,20}){
+        ScrollPolicy motion;motion.press(33,1,0);int total=0;
+        for(int t=8;t<=40;t+=8)total+=motion.frame(steps,t);
+        require(total>0&&total<steps*120,"Initial movement jumped a whole configured unit");
+        motion.release(33,40);
+        for(int t=48;t<=400;t+=8)total+=motion.frame(steps,t);
+        require(total==steps*120&&!motion.code(),"Tap did not complete exactly one configured unit");
+        motion.press(32,-1,500);motion.release(32,520);motion.resume(550);total=0;
+        for(int t=558;t<=850;t+=8)total+=motion.frame(steps,t);
+        require(total==-steps*120,"Release before validation lost a tap");
+        motion.press(33,1,1000);total=0;
+        for(int t=1008;t<=1400;t+=8)total+=motion.frame(steps,t);
+        require(total>steps*120,"Hold did not continue past one unit");
+        motion.release(33,1400);require(motion.frame(steps,1408)==0&&!motion.code(),"Long hold moved after release");
+        motion.press(33,1,1500);motion.reset();require(motion.frame(steps,1510)==0,"Cancelled tap continued");
+        motion.press(33,1,1600);motion.release(33,1610);motion.press(33,1,1620);motion.release(33,1630);total=0;
+        for(int t=1638;t<=2200;t+=8)total+=motion.frame(steps,t);
+        require(total==2*steps*120,"Rapid taps lost configured distance");
+    }
+    ScrollPolicy reversal;reversal.press(33,1,0);require(reversal.frame(3,8)>0,"Initial direction failed");
+    reversal.press(32,-1,200);require(reversal.frame(3,208)<0,"Opposite direction failed");
+    reversal.release(32,400);require(reversal.frame(3,408)>0,"Previous held direction did not resume");
+    reversal.release(33,600);require(reversal.frame(3,608)==0,"Released hold resumed");
     HeldScroll held;held.press(36,100);require(!held.due(279)&&held.due(280),"Hold delay incorrect");held.repeated(280);require(!held.due(324)&&held.due(325),"Held scroll not repeating");held.release(36);require(!held.due(1000),"Scroll continued after release");held.press(37,1100);held.reset();require(!held.due(1500),"Cancelled hold continued");
     HeldScroll pageRepeat;pageRepeat.press(33,0);pageRepeat.repeated(180,180);require(!pageRepeat.due(359)&&pageRepeat.due(360),"Half-page repeat cadence ignored");pageRepeat.press(32,200);require(pageRepeat.code==32&&pageRepeat.due(245),"Half-page cadence delayed direction reversal");pageRepeat.release(32,250);require(pageRepeat.code==33&&pageRepeat.due(250),"Half-page cadence delayed resuming a held key");
     HeldScroll directions;directions.press(33,0);directions.press(32,200);require(directions.code==32&&directions.next==245,"Opposite direction restarted the full hold delay");
@@ -41,6 +71,9 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     intent.redirectScroll("d");require(intent.key=="f"&&intent.effective("d")=="d"&&intent.originalText=="d","Release-then-opposite press did not reuse pending validation");
     intent.begin("f",true);intent.redirectScroll("d");require(intent.effective("d")=="d"&&intent.originalText=="fd","Latest held direction or editor typing order lost");
     require(intent.effective("f")=="f","Still-held previous key failed to resume");
+    require(intent.effective({}).isEmpty()&&intent.originalText=="fd","Released physical scroll moved after validation or lost replay text");
+    intent.begin("f",true);require(intent.effective("f")=="f","Initial press did not start continuous scrolling");
+    require(intent.effective({}).isEmpty(),"Short press generated a separate scroll after release");
     intent.begin("q",false);require(intent.effective("f")=="q","Held scroll changed a non-scroll command");
     queued.append("fdfdq");require(queued.takeScrollRun()=="fdfd"&&queued.takeCommand()=="q","Queued scroll run was not collapsed without crossing another command");
     for(int i=0;i<200;++i){intent.begin("f",true);intent.redirectScroll("d");require(intent.effective("d")=="d","Down-to-up reversal failed");intent.begin("d",true);intent.redirectScroll("f");require(intent.effective("f")=="f","Up-to-down reversal failed");}
