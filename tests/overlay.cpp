@@ -8,11 +8,12 @@ static long inkBrightness(const QImage &image,QRect rect){long result=0;for(int 
 int main(int argc,char **argv){
     QApplication q(argc,argv);
     try{
-        auto groups=groupHintLabels({{100,80,22,18},{110,80,22,18},{140,80,22,18},{400,80,22,18}},
-                                    {{100,90,100,30},{106,90,16,16},{140,90,16,16},{400,90,16,16}},{0,0,800,600});
+        auto groups=groupHintLabels({{100,80,22,18},{110,80,22,18},{130,80,22,18},{400,80,22,18}},
+                                    {{100,90,100,30},{106,90,16,16},{130,90,16,16},{400,90,16,16}},{0,0,800,600});
         check(groups.size()==2&&groups[0].members.size()==3&&groups[0].members.contains(0)&&groups[0].members.contains(1)&&groups[0].members.contains(2),"Expanded/transitive overlap group lost a member or swallowed a distant label");
         auto anchorCell=groups[0].cells[groups[0].members.indexOf(1)];
         check(anchorCell.center().x()==121,"Close/small control hint moved away from its original anchor");
+        for(auto &group:groups)for(int n=0;n<group.members.size();++n){auto i=group.members[n];check(group.cells[n].left()==QVector<double>{100,110,130,400}[i],"A grouped hint moved sideways onto another control");}
         for(auto &group:groups)for(int i=0;i<group.cells.size();++i)for(int j=i+1;j<group.cells.size();++j)check(!group.cells[i].intersects(group.cells[j]),"Grouped hint cells overlap");
         QVector<QRectF> dense(30,QRectF(60,390,20,18)),denseTargets(30,QRectF(60,390,16,20));
         auto wrapped=groupHintLabels(dense,denseTargets,{0,0,96,500});
@@ -20,6 +21,29 @@ int main(int argc,char **argv){
         check(!wrapped[0].box.contains(denseTargets[0].center()),"Wrapped group covered its button center");
         QVector<QRectF> grid,gridTargets;for(int i=0;i<1728;++i){QRectF r((i%48)*36,(i/48)*28,20,18);grid.append(r);gridTargets.append(r.translated(0,10));}
         check(groupHintLabels(grid,gridTargets,{0,0,2000,2000}).size()==1728,"Distant labels were grouped by the sweep");
+        QVector<QRectF> nestedLabels{{100,80,24,18},{100,78,24,18},{400,80,24,18},{570,78,24,18}};
+        QVector<QRectF> nestedTargets{{100,80,200,28},{103,85,18,18},{400,80,200,28},{573,85,18,18}};
+        auto separated=separateNestedHintLabels(nestedLabels,nestedTargets,{true,true,true,true},{0,0,800,600});
+        check(separated[0].center().x()==nestedTargets[0].center().x(),"Containing target hint was not placed over its own free center");
+        check(separated[1]==nestedLabels[1]&&separated[3]==nestedLabels[3],"Nested close hint moved from its own anchor");
+        check(separated[2]==nestedLabels[2],"Noncolliding title hint moved unnecessarily");
+        check(groupHintLabels(separated,nestedTargets,{0,0,800,600}).size()==4,"Title and close hints still share the close anchor");
+        auto scrollLabels=separateNestedHintLabels(nestedLabels,nestedTargets,{false,true,true,true},{0,0,800,600});
+        check(scrollLabels[0]==nestedLabels[0],"Scroll label was repositioned as a click container");
+        auto clipped=separateNestedHintLabels({{0,80,24,18},{0,78,24,18}},{{-1000,80,1500,28},{0,85,18,18}},{true,true},{0,0,800,600});
+        check(QRectF(0,0,800,600).contains(clipped[0]),"Partially visible container moved its label offscreen");
+        // Real tab/close rectangles collected from Terminal.app and Ghostty.
+        // Render-only geometry checks do not activate either application.
+        for(auto pair:QVector<QPair<QRectF,QRectF>>{{{1052,582,715,28},{1055,587,18,18}},{{757,86,604,28},{761,91,18,18}}}){
+            auto parent=pair.first,child=pair.second;
+            QVector<QRectF> labels{{parent.left(),parent.top(),24,18},{child.center().x()-12,child.top()-9,24,18}};
+            auto result=separateNestedHintLabels(labels,{parent,child},{true,true},{0,0,3008,1692});
+            check(result[0].center().x()==parent.center().x(),"Real terminal tab's title hint did not stay on its title");
+            check(result[1].center().x()==child.center().x()&&result[1]==labels[1],"Real terminal close hint drifted away from its X");
+            check(groupHintLabels(result,{parent,child},{0,0,3008,1692}).size()==2,"Real terminal title hint was grouped at its close button");
+        }
+        auto edge=groupHintLabels({{0,0,24,18},{15,0,24,18}},{{4,4,16,16},{19,4,16,16}},{0,0,100,100});
+        check(edge.size()==1&&edge[0].cells[0].left()==0&&edge[0].cells[1].left()==15,"Screen-edge grouping lost individual x anchors");
         Config cfg;auto screen=q.primaryScreen();auto origin=screen->geometry().topLeft();Overlay o(screen,cfg,true);
         Target a;a.id="button";a.box=QRectF(origin.x()+40,origin.y()+40,100,40);a.code="qa";
         Target b;b.id="scroll";b.kind="scroll";b.box=QRectF(origin.x()+100,origin.y()+100,400,300);b.code="qw";
@@ -47,6 +71,9 @@ int main(int argc,char **argv){
         bool drift=false;
         for(int y=20;y<70;++y)for(int x=400;x<450;++x)drift|=compact.pixelColor(x,y)!=compact.pixelColor(20,20);
         check(!drift,"Traffic-light group drifted far from its buttons");
+        for(auto target:{small,yellow,green}){auto point=target.box.center()-QPointF(origin);check(compact.pixelColor(qRound(point.x()),qRound(point.y()))==compact.pixelColor(20,20),"Staggered shared background covers a button center");}
+        o.display({small,yellow,green},"qs","");q.processEvents();auto prefixGroup=o.grab().toImage();
+        check(prefixGroup.pixelColor(305,35)==prefixGroup.pixelColor(20,20),"Filtered hint left an empty shared background behind");
         small.role="button";o.display({small},"","");q.processEvents();compact=o.grab().toImage();
         check(compact.pixelColor(305,35)!=compact.pixelColor(20,20),"Small toolbar hint is not above the icon");
         check(compact.pixelColor(305,52)==compact.pixelColor(20,20),"Small toolbar hint still covers the lower half of the icon");
@@ -54,7 +81,7 @@ int main(int argc,char **argv){
         close.id="close";close.box=QRectF(origin.x()+300,origin.y()+44,16,16);close.code="qw";
         auto colorBounds=[&](const QImage &image){QRect found;for(int y=10;y<44;++y)for(int x=260;x<400;++x)if(image.pixelColor(x,y)==cfg.clickColor)found=found.united(QRect(x,y,1,1));return found;};
         o.display({tab,close},"","");q.processEvents();auto grouped=o.grab().toImage();auto both=colorBounds(grouped);
-        check(grouped.pixelColor(350,56)==grouped.pixelColor(20,20),"Group still draws a leader line across the tab");
+        check(grouped.pixelColor(390,56)==grouped.pixelColor(20,20),"Group still draws a leader line across the tab");
         o.display({tab,close},"qw","");q.processEvents();auto filtered=colorBounds(o.grab().toImage());
         check(!both.isEmpty()&&!filtered.isEmpty()&&filtered.left()==both.left()&&filtered.top()==both.top()&&filtered.width()<both.width(),"Prefix filtering moved the first grouped hint or kept a nonmatching code");
         o.clear();q.processEvents();auto cleared=o.grab().toImage();

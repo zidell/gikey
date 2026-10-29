@@ -46,7 +46,7 @@ void Overlay::clear(){newTab=false;targets.clear();layoutDirty=true;prefix.clear
 void Overlay::rebuildLabels(){
     layout=std::make_unique<LabelLayout>();layout->screen=screen->geometry();layout->size=size();
     auto origin=layout->screen.topLeft();QPointF offset(-origin.x(),-origin.y());
-    QFont font("sans-serif",cfg.fontSize,QFont::Bold);QVector<QRectF> desired,boxes;
+    QFont font("sans-serif",cfg.fontSize,QFont::Bold);QVector<QRectF> desired,boxes;QVector<bool> clicks;
     for(int i=0;i<targets.size();++i){
         auto &t=targets[i];if(!QRectF(layout->screen).intersects(t.box))continue;
         LabelLayout::Label label;label.target=i;label.text=t.code.toUpper();double inkWidth=0;
@@ -58,9 +58,9 @@ void Overlay::rebuildLabels(){
         double x=scroll?r.right()-tw-3:r.left(),y=r.top();
         if(compact){x=r.center().x()-tw/2;y=std::min(r.top()-th/2,r.center().y()-2-th);}
         desired.append({std::clamp(x,0.,std::max(0.,width()-tw)),std::clamp(y,0.,std::max(0.,height()-th)),tw,th});
-        boxes.append(r);layout->labels.append(std::move(label));
+        boxes.append(r);clicks.append(!scroll);layout->labels.append(std::move(label));
     }
-    layout->groups=groupHintLabels(desired,boxes,rect());layoutDirty=false;
+    layout->groups=groupHintLabels(separateNestedHintLabels(desired,boxes,clicks,rect()),boxes,rect());layoutDirty=false;
 }
 void Overlay::paintEvent(QPaintEvent *){
     QPainter p(this);p.setRenderHint(QPainter::Antialiasing);if(demo)p.fillRect(rect(),QColor("#20252d"));
@@ -74,7 +74,9 @@ void Overlay::paintEvent(QPaintEvent *){
         if(std::none_of(group.members.cbegin(),group.members.cend(),visible))continue;
         bool shared=group.members.size()>1;
         if(shared){
-            p.setPen(QPen(QColor("#202020"),1));p.setBrush(QColor("#202020"));p.drawRoundedRect(group.box.adjusted(-2,-2,2,2),4,4);
+            QPainterPath background;background.setFillRule(Qt::WindingFill);
+            for(int n=0;n<group.members.size();++n)if(visible(group.members[n]))background.addRoundedRect(group.cells[n].adjusted(-2,-2,2,2),4,4);
+            p.setPen(QPen(QColor("#202020"),1));p.setBrush(QColor("#202020"));p.drawPath(background);
         }
         for(int n=0;n<group.members.size();++n){auto index=group.members[n];if(!visible(index))continue;
             auto &item=layout->labels[index];auto &t=targets[item.target];auto label=group.cells[n];

@@ -3,6 +3,7 @@
 #include <QRectF>
 #include <QVector>
 #include <algorithm>
+#include <cmath>
 #include <numeric>
 
 struct HintLabelGroup {
@@ -10,6 +11,36 @@ struct HintLabelGroup {
     QVector<QRectF> cells;
     QRectF box;
 };
+// Keep a container and its independent child's labels at their own controls.
+// Some providers expose close buttons as children, others as contained siblings.
+inline QVector<QRectF> separateNestedHintLabels(QVector<QRectF> labels,const QVector<QRectF> &targets,const QVector<bool> &clicks,const QRectF &viewport){
+    const auto original=labels;constexpr double gap=4;
+    for(int i=0;i<labels.size();++i){
+        if(!clicks[i]||targets[i].width()<=40)continue;
+        auto visible=targets[i].intersected(viewport);QVector<QPair<double,double>> blocked;bool collision=false;
+        for(int j=0;j<labels.size();++j){
+            if(i==j||!clicks[j]||targets[i].width()<=2*targets[j].width()||!targets[i].contains(targets[j]))continue;
+            auto obstacle=original[j].united(targets[j]).adjusted(-gap,-gap,gap,gap);
+            if(obstacle.bottom()<original[i].top()||obstacle.top()>original[i].bottom())continue;
+            double a=std::max(visible.left(),obstacle.left()),b=std::min(visible.right(),obstacle.right());if(a>=b)continue;
+            blocked.append({a,b});
+            collision|=original[i].adjusted(-gap,-gap,gap,gap).intersects(original[j]);
+        }
+        if(!collision)continue;
+        std::sort(blocked.begin(),blocked.end());
+        double left=visible.left(),bestX=0,bestDistance=INFINITY;bool found=false;
+        auto trySpan=[&](double right){
+            if(right-left<labels[i].width())return;
+            double x=std::clamp(targets[i].center().x()-labels[i].width()/2,left,right-labels[i].width());
+            double distance=std::abs(x+labels[i].width()/2-targets[i].center().x());
+            if(distance<bestDistance){found=true;bestDistance=distance;bestX=x;}
+        };
+        for(auto span:blocked){trySpan(span.first);left=std::max(left,span.second);}
+        trySpan(visible.right());
+        if(found)labels[i].moveLeft(bestX);
+    }
+    return labels;
+}
 // Group visual collisions, never their actions. Member indices retain the
 // original code/target mapping; layout is independent of the typed prefix.
 inline QVector<HintLabelGroup> groupHintLabels(const QVector<QRectF> &labels,const QVector<QRectF> &targets,const QRectF &viewport){
@@ -18,14 +49,33 @@ inline QVector<HintLabelGroup> groupHintLabels(const QVector<QRectF> &labels,con
     auto layout=[&](HintLabelGroup &group){
         group.cells.clear();
         if(group.members.size()==1){group.box=labels[group.members[0]];group.cells.append(group.box);return;}
-        // Keep the most specific (smallest) control at its own label anchor.
-        // Related, larger controls expand beside it instead of pulling it away.
+        // Resolve the most specific control first. Other controls retain their
+        // own horizontal anchors whenever the viewport has room for them.
         auto anchor=std::min_element(group.members.begin(),group.members.end(),[&](int a,int b){
             auto aa=targets[a].width()*targets[a].height(),ba=targets[b].width()*targets[b].height();
             if(aa!=ba)return aa<ba;return labels[a].left()!=labels[b].left()?labels[a].left()<labels[b].left():a<b;
         });
         std::rotate(group.members.begin(),anchor,anchor+1);
         auto anchorIndex=group.members.first();
+        // Preserve each control's x anchor; stagger collisions vertically.
+        bool anchored=true;
+        for(auto index:group.members){
+            auto cell=labels[index];QVector<double> ys{cell.top(),targets[index].center().y()-5-cell.height(),targets[index].bottom()+5,viewport.top()+margin,viewport.bottom()-margin-cell.height()};
+            for(auto placed:group.cells){ys.append(placed.top()-gap-cell.height());ys.append(placed.bottom()+gap);}
+            std::sort(ys.begin(),ys.end(),[&](double a,double b){auto da=std::abs(a-cell.top()),db=std::abs(b-cell.top());return da==db?a<b:da<db;});
+            bool found=false;
+            for(auto y:ys){
+                auto candidate=cell;candidate.moveTop(y);
+                if(!viewport.contains(candidate))continue;
+                if(std::any_of(group.members.cbegin(),group.members.cend(),[&](int member){return targets[member].width()<=40&&targets[member].height()<=40&&candidate.adjusted(-3,-3,3,3).contains(targets[member].center());}))continue;
+                if(std::any_of(group.cells.cbegin(),group.cells.cend(),[&](QRectF placed){return placed.adjusted(-margin,-margin,margin,margin).intersects(candidate);}))continue;
+                group.cells.append(candidate);found=true;break;
+            }
+            if(!found){anchored=false;break;}
+        }
+        if(anchored){group.box={};for(auto cell:group.cells)group.box=group.box.united(cell);return;}
+        // If a dense stack cannot fit vertically, wrap within the viewport.
+        group.cells.clear();
         double bottom=viewport.bottom(),x=0,y=0,rowHeight=0,usedWidth=0;
         for(auto index:group.members){
             bottom=std::min({bottom,labels[index].bottom(),targets[index].center().y()-2});
