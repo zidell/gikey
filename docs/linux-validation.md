@@ -268,3 +268,38 @@ Windows 자동 모드는 기존처럼 비활성이다.
 수정 후 Linux Release 빌드와 CTest 12개가 모두 통과했다. 기본 `run.sh`의
 빌드 성공 후 정상 교체 경로로 실행 중인 앱에 적용했다. Whooing 실기 결과는
 아직 미확인이다.
+
+### Whooing 재현 후 좌표 수정
+
+내부 레이아웃 크기 일치를 찾는 첫 fallback은 실제 Whooing에서 실패했다.
+이 경로는 제거했다. KWin snapshot에 `bufferBox`를 추가해 실제 surface 버퍼를
+전달하고, 공통 `accessibleWindowOffset`이 client/frame/buffer의 측정된 크기와
+root를 비교한다. buffer는 client를 포함해야 하며 클릭 대상은 기존 client
+영역으로 계속 제한한다. 실제 Whooing은 client `[274,114,1280,800]`,
+buffer `[229,69,1370,890]`, AT-SPI root `[0,0,1370,890]`으로 확인했다.
+버퍼 원점을 쓰면 그림자 안쪽의 `(45,45)`가 실제 client 원점으로 변환된다.
+여백이 비대칭이거나 음수 모니터 좌표여도 추정 없이 같은 변환을 적용한다.
+[KWin bufferGeometry 문서](https://develop.kde.org/docs/plasma/kwin/api/)의
+버퍼 화면 영역을 사용하며 앱 이름 예외나 배율 검증 완화는 추가하지 않았다.
+
+GTK Collection은 WebKit socket 너머를 빠뜨리므로 filler/embedded 경계부터는
+실제 자식을 조회한다. WebKit의 빈 상태를 갖는 가상 socket/scroll wrapper는
+클릭 대상으로 만들지 않으며, 실제 자식의 표시 상태·문서 hit·GTK host 영역을
+검사한다. WebKit 상대 좌표는 측정된 scroll viewport에 맞추고 문서 전체 콘텐츠
+높이를 viewport 높이로 오인하지 않는다. 크기가 맞지 않는 숨은 보조 WebView는
+제외한다. 역방향 부모 체인에만 나타나는 가상 wrapper도 클릭 검증에서 처리한다.
+
+실제 Whooing에서 본문 링크·입력칸 등 43개 대상을 조회했고, 같은 worker에서
+본문 링크 3개의 클릭 전 좌표·문서 hit·조상 검증이 47/41/36ms에 통과했다.
+자동 웹 모드는 포커스를 확실히 확인한 경우만 활성화한다. Collection이 scope
+자체를 포함하지 않는 특성 때문에 문서 자체의 FOCUSED 상태도 별도로 검사한다.
+관련 구현 참고:
+[WebKit ATK socket](https://raw.githubusercontent.com/WebKit/WebKit/main/Source/WebKit/UIProcess/API/glib/WebKitWebViewAccessible.cpp),
+[WebKit root 상태](https://raw.githubusercontent.com/WebKit/WebKit/main/Source/WebCore/accessibility/atspi/AccessibilityRootAtspi.cpp),
+[Collection descendant 검색](https://raw.githubusercontent.com/WebKit/WebKit/main/Source/WebCore/accessibility/atspi/AccessibilityObjectCollectionAtspi.cpp).
+
+원격 main 통합 후 최종 Linux Release 빌드와 CTest 13/13 통과 및 실행본 교체를
+완료했다. Whooing 자동 웹 모드 조회는 여전히 `focus-changing`을 반환했다.
+따라서 본문 힌트 조회/재검증 성공과 F/D 자동 웹 모드 성공을 구분한다.
+포커스가 확인되지 않은 상태에서 명령 키를 가로채도록 완화하지 않았다.
+macOS·Windows 네이티브 빌드·실기는 이 기기에서 수행하지 않았다.

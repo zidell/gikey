@@ -31,9 +31,26 @@ inline QTransform documentToViewport(const QRectF &native,const QRectF &viewport
     return QTransform(scale,0,0,scale,viewport.x()-native.x()*scale,viewport.y()-native.y()*scale);
 }
 
-// A client-side decorated accessibility root can include shadow margins.
-// Accept only a measured inner layout with the native client's dimensions.
-inline bool accessibleClientAnchor(const QRectF &root,const QRectF &inner,const QRectF &client){
-    return !root.isEmpty()&&!inner.isEmpty()&&!client.isEmpty()&&root.contains(inner)
-        &&std::abs(inner.width()-client.width())<=3&&std::abs(inner.height()-client.height())<=3;
+// Native adapters can expose a buffer rectangle that includes client-side
+// shadows. Match measured dimensions; never infer padding or a scale from it.
+inline QPointF accessibleWindowOffset(const QRectF &root,const QJsonObject &window){
+    require(!root.isEmpty(),"활성 창의 접근성 좌표가 없습니다");
+    const auto client=rectFromJson(window["clientBox"]);
+    for(auto key:{"clientBox","box","bufferBox"}){
+        const auto box=rectFromJson(window[key]);
+        if(box.isEmpty())continue;
+        if(QString::fromLatin1(key)=="bufferBox"&&(client.isEmpty()||!box.adjusted(-3,-3,3,3).contains(client)))continue;
+        if(std::abs(box.width()-root.width())<=3&&std::abs(box.height()-root.height())<=3)
+            return box.topLeft()-root.topLeft();
+    }
+    throw std::runtime_error("접근성 좌표와 활성 창 배율이 일치하지 않습니다");
+}
+
+// Embedded renderers may only expose window-local positions on Wayland.
+// Anchor their viewport to the measured host slot after uniform-scale checks.
+inline QTransform localDocumentToViewport(const QRectF &document,const QRectF &viewport){
+    require(!document.isEmpty()&&!viewport.isEmpty(),"웹 문서 viewport가 없습니다");
+    auto scale=viewport.width()/document.width(),other=viewport.height()/document.height();
+    require(scale>=.125&&scale<=8&&std::abs(scale-other)*document.height()<=3,"웹 접근성 좌표 배율을 확인하지 못했습니다");
+    return QTransform(scale,0,0,scale,viewport.x()-document.x()*scale,viewport.y()-document.y()*scale);
 }

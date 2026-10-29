@@ -85,12 +85,12 @@ class GikeyInputAdapter : public QObject, public InputEventFilter {
     }
     QJsonObject window() const {
         auto w=currentWindow();if(!w)return {};
-        auto g=w->frameGeometry(),c=w->clientGeometry();
+        auto g=w->frameGeometry(),c=w->clientGeometry(),b=w->bufferGeometry();
         bool popup=false;
         for(auto p:workspace()->stackingOrder())if(p!=w && p->isShown() && p->isOnCurrentDesktop() && p->isOnCurrentActivity() && p->transientFor()==w&&!p->isTooltip())popup=true;
         return {{"id",w->internalId().toString()},{"pid",int(w->pid())},{"app",w->resourceClass()}, {"title",w->caption()},
             {"box",QJsonArray{g.x(),g.y(),g.width(),g.height()}},
-            {"clientBox",QJsonArray{c.x(),c.y(),c.width(),c.height()}},{"decorationTargets",decorationTargets(w)},{"popup",popup},{"menu",w!=workspace()->activeWindow()}};
+            {"clientBox",QJsonArray{c.x(),c.y(),c.width(),c.height()}},{"bufferBox",QJsonArray{b.x(),b.y(),b.width(),b.height()}},{"decorationTargets",decorationTargets(w)},{"popup",popup},{"menu",w!=workspace()->activeWindow()}};
     }
     QString identity() const {auto w=window();w.remove("title");return QString::fromUtf8(QJsonDocument(w).toJson(QJsonDocument::Compact));}
     void clearWeb(bool stopHold=true){smoothUntil=0;webMotion.reset();webLease.invalidate();webContext={};webExpected.clear();pendingCommand.clear();webActionInFlight=false;if(stopHold){webRepeat.reset();webHoldExpected.clear();queuedWebKeys.clear();queuedExpected.clear();}}

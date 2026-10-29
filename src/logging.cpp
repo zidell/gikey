@@ -108,4 +108,4 @@ void logEvent(const QString &event,QJsonObject fields,const QString &level){
     s.queue.push_back(std::move(fields));s.changed.notify_one();
 }
 void flushLogs(){auto &s=state();std::unique_lock lock(s.mutex);s.drained.wait_for(lock,std::chrono::seconds(5),[&]{return s.queue.empty()&&!s.writing;});}
-QJsonObject logWindow(const QJsonObject &window){QJsonObject result;for(auto key:{"id","pid","app","box","clientBox","nativeBox","nativeClientBox","popup","locked"})if(window.contains(key))result[key]=window[key];return result;}
+QJsonObject logWindow(const QJsonObject &window){QJsonObject result;for(auto key:{"id","pid","app","box","clientBox","bufferBox","nativeBox","nativeClientBox","popup","locked"})if(window.contains(key))result[key]=window[key];return result;}
