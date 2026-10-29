@@ -5,7 +5,7 @@ trigger = 'double_ctrl'
 [appearance]
 click_color = '#ffffdf64'
 font_size = 10
-matched_opacity = 0.3
+matched_opacity = 0.29999999999999999
 padding_x = 4
 padding_y = 4
 scroll_border_width = 2
@@ -22,7 +22,7 @@ trigger = 'double_ctrl'
 
 [scroll]
 down = 'f'
-steps = 10
+steps = 7
 up = 'd'
 
 [timing]

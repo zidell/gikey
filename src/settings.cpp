@@ -21,9 +21,18 @@ SettingsDialog::SettingsDialog(const QString &file,const Config &cfg,QWidget *pa
     setWindowTitle("Gikey 설정");resize(480,480);auto layout=new QVBoxLayout(this);auto tabs=new QTabWidget;layout->addWidget(tabs);
     auto form=[&](const QString &name){auto page=new QWidget;auto f=new QFormLayout(page);tabs->addTab(page,name);return f;};
     auto integer=[](int value,int low,int high){auto w=new QSpinBox;w->setRange(low,high);w->setValue(value);return w;};
-    auto keys=form("키·타이밍");keys->addRow("트리거",new QLabel(cfg.triggerLabel+" 두 번 탭"));alphabet=new QLineEdit(cfg.alphabet);keys->addRow("후보 문자",alphabet);
-    side=new QComboBox;side->addItem("양쪽 중 같은 쪽 두 번","either");side->addItem("왼쪽만","left");side->addItem("오른쪽만","right");side->setCurrentIndex(side->findData(cfg.side));keys->addRow("트리거 키 위치",side);
+    auto keys=form("키·타이밍");trigger=new QComboBox;trigger->setObjectName("trigger_mode");
+#ifdef Q_OS_MACOS
+    trigger->addItem("Cmd 두 번 탭","double_cmd");
+#else
+    trigger->addItem("Ctrl 두 번 탭","double_ctrl");
+#endif
+    trigger->addItem("Ctrl+Shift 눌렀다 떼기","ctrl_shift");trigger->setCurrentIndex(trigger->findData(cfg.trigger));keys->addRow("트리거",trigger);alphabet=new QLineEdit(cfg.alphabet);keys->addRow("후보 문자",alphabet);
+    side=new QComboBox;side->addItem("양쪽 허용 (두 번 탭은 같은 쪽)","either");side->addItem("왼쪽만","left");side->addItem("오른쪽만","right");side->setCurrentIndex(side->findData(cfg.side));keys->addRow("트리거 키 위치",side);
     tap=integer(cfg.tapMs,100,1000);tap->setSuffix(" ms");hold=integer(cfg.holdMs,50,1000);hold->setSuffix(" ms");timeout=integer(cfg.timeoutMs,100,10000);timeout->setSuffix(" ms");keys->addRow("두 탭 사이 최대 간격",tap);keys->addRow("한 번 누름 최대 시간",hold);keys->addRow("인식 제한 시간",timeout);
+    auto updateTrigger=[this]{bool doubleTap=trigger->currentData().toString()!="ctrl_shift";tap->setEnabled(doubleTap);hold->setEnabled(doubleTap);};
+    connect(trigger,&QComboBox::currentIndexChanged,this,updateTrigger);updateTrigger();
+    auto triggerNote=new QLabel("Ctrl+Shift는 누르는 순서와 관계없이 두 키가 모두 눌렸다가 모두 떼어지면 실행합니다. 다른 키가 섞이면 실행하지 않습니다.");triggerNote->setWordWrap(true);keys->addRow(triggerNote);
     auto scrolling=form("스크롤");up=new QLineEdit(cfg.up);down=new QLineEdit(cfg.down);up->setMaxLength(1);down->setMaxLength(1);steps=integer(cfg.steps,1,20);scrolling->addRow("위로",up);scrolling->addRow("아래로",down);scrolling->addRow("한 번에 이동할 양",steps);auto note=new QLabel("스크롤 영역을 선택한 뒤에만 이 키를 사용합니다.");note->setWordWrap(true);scrolling->addRow(note);
     auto web=form("웹");webAuto=new QCheckBox("웹 페이지에서 자동 탐색 모드 사용");webAuto->setObjectName("web_auto_navigation");webAuto->setChecked(cfg.webAuto);web->addRow(webAuto);
     auto webKey=[&](const QString &label,const QString &value,const QString &name){auto edit=new QLineEdit(value);edit->setMaxLength(1);edit->setObjectName(name);web->addRow(label,edit);return edit;};
@@ -38,7 +47,7 @@ SettingsDialog::SettingsDialog(const QString &file,const Config &cfg,QWidget *pa
     auto buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel);connect(buttons,&QDialogButtonBox::accepted,this,&SettingsDialog::save);connect(buttons,&QDialogButtonBox::rejected,this,&QDialog::reject);layout->addWidget(buttons);
 }
 void SettingsDialog::save(){
-    auto c=original;c.webAuto=webAuto->isChecked();c.webUp=webUp->text().trimmed().toLower();c.webDown=webDown->text().trimmed().toLower();c.webClose=webClose->text().trimmed().toLower();c.webBack=webBack->text().trimmed().toLower();c.webPrevTab=webPrevTab->text().trimmed().toLower();c.webNextTab=webNextTab->text().trimmed().toLower();c.webReopen=webReopen->text().trimmed().toLower();c.webReload=webReload->text().trimmed().toLower();c.alphabet=alphabet->text().trimmed().toLower();c.side=side->currentData().toString();c.up=up->text().toLower();c.down=down->text().toLower();c.tapMs=tap->value();c.holdMs=hold->value();c.timeoutMs=timeout->value();c.steps=steps->value();c.fontSize=font->value();c.paddingX=paddingX->value();c.paddingY=paddingY->value();c.borderWidth=border->value();c.matchedOpacity=opacity->value();c.clickColor=QColor(clickColor->text());c.scrollColor=QColor(scrollColor->text());
+    auto c=original;c.trigger=trigger->currentData().toString();c.webAuto=webAuto->isChecked();c.webUp=webUp->text().trimmed().toLower();c.webDown=webDown->text().trimmed().toLower();c.webClose=webClose->text().trimmed().toLower();c.webBack=webBack->text().trimmed().toLower();c.webPrevTab=webPrevTab->text().trimmed().toLower();c.webNextTab=webNextTab->text().trimmed().toLower();c.webReopen=webReopen->text().trimmed().toLower();c.webReload=webReload->text().trimmed().toLower();c.alphabet=alphabet->text().trimmed().toLower();c.side=side->currentData().toString();c.up=up->text().toLower();c.down=down->text().toLower();c.tapMs=tap->value();c.holdMs=hold->value();c.timeoutMs=timeout->value();c.steps=steps->value();c.fontSize=font->value();c.paddingX=paddingX->value();c.paddingY=paddingY->value();c.borderWidth=border->value();c.matchedOpacity=opacity->value();c.clickColor=QColor(clickColor->text());c.scrollColor=QColor(scrollColor->text());
     bool oldStartup=startAtLoginEnabled(),changed=autostart->isChecked()!=oldStartup;
     try{require(c.clickColor.isValid()&&c.scrollColor.isValid(),"올바른 색상을 입력하세요");if(changed)setStartAtLogin(autostart->isChecked(),path);try{saveConfig(path,c);}catch(...){if(changed)setStartAtLogin(oldStartup,path);throw;}accept();}
     catch(const std::exception &e){QMessageBox::warning(this,"설정을 저장하지 못했습니다",QString::fromUtf8(e.what()));}

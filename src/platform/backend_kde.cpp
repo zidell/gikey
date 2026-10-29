@@ -68,7 +68,7 @@ KdeBridge::KdeBridge(const Config &cfg,bool readOnly){
             QDBusReply<QString> r=guard->call("Snapshot");if(r.isValid())break;guard.reset();QThread::msleep(20);
         }
         require(bool(guard),"KWin 어댑터 시작 실패");
-        if(!readOnly){require(call<bool>("Configure",cfg.tapMs,cfg.holdMs,cfg.side,cfg.up,cfg.down,QString::fromUtf8(QJsonDocument(QJsonObject{{"up",cfg.webUp},{"down",cfg.webDown},{"close",cfg.webClose},{"back",cfg.webBack},{"prev_tab",cfg.webPrevTab},{"next_tab",cfg.webNextTab},{"reopen_tab",cfg.webReopen},{"reload",cfg.webReload}}).toJson(QJsonDocument::Compact))),"Ctrl 트리거 설정 실패");own=true;}
+        if(!readOnly){require(call<bool>("Configure",cfg.tapMs,cfg.holdMs,cfg.side,cfg.up,cfg.down,QString::fromUtf8(QJsonDocument(QJsonObject{{"trigger",cfg.trigger},{"up",cfg.webUp},{"down",cfg.webDown},{"close",cfg.webClose},{"back",cfg.webBack},{"prev_tab",cfg.webPrevTab},{"next_tab",cfg.webNextTab},{"reopen_tab",cfg.webReopen},{"reload",cfg.webReload}}).toJson(QJsonDocument::Compact))),"Ctrl 트리거 설정 실패");own=true;}
     }catch(...){scripting->call("unloadScript",scriptName);loaded=false;throw;}
 }
 KdeBridge::~KdeBridge(){

@@ -26,16 +26,17 @@ Config Config::load(const QString &path){
     // Top-level trigger remains a Linux/Windows-compatible default for existing
     // configs; the macOS default is always Cmd unless explicitly overridden here.
     QString globalTrigger=text(t["trigger"],"double_ctrl");
-    require(globalTrigger=="double_ctrl"||globalTrigger=="double_cmd","trigger 값 오류");
+    require(globalTrigger=="double_ctrl"||globalTrigger=="double_cmd"||globalTrigger=="ctrl_shift","trigger 값 오류");
     auto platformTrigger=t["platform"][platform.toStdString()]["trigger"];
     QString trigger=text(platformTrigger,
 #ifdef Q_OS_MACOS
-                         expectedTrigger
+                         globalTrigger=="ctrl_shift"?globalTrigger:expectedTrigger
 #else
                          text(t["trigger"],expectedTrigger)
 #endif
     );
-    require(trigger==expectedTrigger,"이 OS의 trigger는 "+expectedTrigger+"이어야 합니다");
+    require(trigger==expectedTrigger||trigger=="ctrl_shift","이 OS의 trigger는 "+expectedTrigger+" 또는 ctrl_shift이어야 합니다");
+    c.trigger=trigger;
     if(auto n=t["web"]["auto_navigation"]){require(n.is_boolean(),"web.auto_navigation은 참/거짓이어야 합니다");auto v=n.value<bool>();c.webAuto=*v;}
     c.alphabet=text(t["alphabet"],c.alphabet).toLower();QSet<QChar> chars;
     for(auto ch:c.alphabet){require(ch>='a'&&ch<='z'&&!chars.contains(ch),"alphabet은 중복 없는 영문자여야 합니다");chars.insert(ch);}
@@ -113,6 +114,14 @@ void saveConfig(const QString &path,const Config &c){
     web.insert_or_assign("close",c.webClose.toStdString());web.insert_or_assign("back",c.webBack.toStdString());
     web.insert_or_assign("prev_tab",c.webPrevTab.toStdString());web.insert_or_assign("next_tab",c.webNextTab.toStdString());web.insert_or_assign("reopen_tab",c.webReopen.toStdString());web.insert_or_assign("reload",c.webReload.toStdString());
     table.insert_or_assign("alphabet",c.alphabet.toStdString());table.insert_or_assign("ctrl_side",c.side.toStdString());
+#ifdef Q_OS_MACOS
+    const char *platform="macos";
+#elif defined(Q_OS_WIN)
+    const char *platform="windows";
+#else
+    const char *platform="linux";
+#endif
+    group(group(table,"platform"),platform).insert_or_assign("trigger",c.trigger.toStdString());
     auto &timing=group(table,"timing");timing.insert_or_assign("double_tap_ms",c.tapMs);timing.insert_or_assign("max_hold_ms",c.holdMs);timing.insert_or_assign("recognition_timeout_ms",c.timeoutMs);
     auto &scroll=group(table,"scroll");scroll.insert_or_assign("up",c.up.toStdString());scroll.insert_or_assign("down",c.down.toStdString());scroll.insert_or_assign("steps",c.steps);
     auto &appearance=group(table,"appearance");appearance.insert_or_assign("font_size",c.fontSize);appearance.insert_or_assign("padding_x",c.paddingX);appearance.insert_or_assign("padding_y",c.paddingY);appearance.insert_or_assign("matched_opacity",c.matchedOpacity);appearance.insert_or_assign("scroll_border_width",c.borderWidth);appearance.insert_or_assign("click_color",c.clickColor.name(QColor::HexArgb).toStdString());appearance.insert_or_assign("scroll_color",c.scrollColor.name(QColor::HexArgb).toStdString());

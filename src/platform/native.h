@@ -6,6 +6,7 @@
 #include <memory>
 class QWidget;
 struct NativeKey {
+    int controlSide=0; // Physical Control: 0=not Control, 1=left, 2=right.
     unsigned code=0; // Primary modifier is normalized to 29(left) / 97(right).
     bool down=false,up=false,repeat=false,otherHeld=false,escape=false,backspace=false,shift=false,modified=false;
     QString letter;

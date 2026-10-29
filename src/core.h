@@ -10,7 +10,8 @@
 struct Config {
     bool webAuto=true;
     QString webUp="d",webDown="f",webClose="x",webBack="q",webPrevTab="w",webNextTab="e",webReopen="t",webReload="r";
-    QString triggerLabel="Ctrl";
+    QString trigger="double_ctrl",triggerLabel="Ctrl";
+    QString triggerText() const {return trigger=="ctrl_shift"?QString("Ctrl+Shift 눌렀다 떼기"):triggerLabel+" 두 번 탭";}
     QString alphabet="asdfgqwertzxcvb", side="either", up="d", down="f";
     int tapMs=400,holdMs=220,timeoutMs=4500,steps=10,fontSize=10,paddingX=4,paddingY=4,borderWidth=2;
     double matchedOpacity=.3;
@@ -24,6 +25,9 @@ struct Target {
     QJsonObject json() const;
     static Target fromJson(const QJsonObject &o);
 };
+// Tab titles (loading indicators, terminal commands) may change while the
+// same accessible node remains in the same window and position.
+inline bool matchesTargetLabel(const Target &target,const QString &label){return target.role=="page tab"||target.name==label;}
 // Native adapters report interaction capabilities, not application-specific roles.
 struct AccessibilityCapabilities {
     bool enabled=false,visible=false,invokable=false,selectable=false,editable=false,adjustable=false,focusable=false;

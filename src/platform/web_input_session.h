@@ -41,6 +41,7 @@ public:
     std::function<bool(const QString &,const QJsonObject &)> replay;
     std::function<bool(const QPointF &,int,const QJsonObject &,bool)> scroll;
     void cancel();
+    void suspend();
     void setContext(const QJsonObject &w,const QJsonObject &value,qint64 now,bool hints=false);
     bool key(const NativeKey &event,qint64 now,bool enabled,bool hints);
     void tick(qint64 now,bool enabled,bool hints);

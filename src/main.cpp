@@ -29,7 +29,7 @@ static void printJson(const QJsonObject &o){auto data=QJsonDocument(o).toJson();
 static void fixtureLog(const QJsonObject &o){QFile f(qEnvironmentVariable("GIKEY_FIXTURE_LOG",QDir::tempPath()+"/gikey-cpp-fixture.jsonl"));if(f.open(QIODevice::WriteOnly|QIODevice::Append))f.write(QJsonDocument(o).toJson(QJsonDocument::Compact)+'\n');}
 static QWidget *fixture(){
     auto w=new QWidget;w->setWindowTitle("Gikey · C++ test fixture");w->resize(640,560);auto layout=new QVBoxLayout(w);
-    layout->addWidget(new QLabel("Ctrl × 2 → yellow click / blue scroll · Esc cancel"));
+    layout->addWidget(new QLabel("Configured trigger → yellow click / blue scroll · Esc cancel"));
     auto entry=new QLineEdit;entry->setPlaceholderText("Typing and Ctrl shortcuts should still work");layout->addWidget(entry);
     QObject::connect(entry,&QLineEdit::textChanged,[](const QString &s){fixtureLog({{"event","text"},{"value",s}});});
     auto button=new QPushButton("Test click");layout->addWidget(button);QObject::connect(button,&QPushButton::clicked,[]{fixtureLog({{"event","click"}});});
@@ -66,8 +66,8 @@ int main(int argc,char **argv){
         QString configPath=args.value("config");
         if(!args.isSet("config")&&(!QFileInfo::exists(QDir::currentPath()+"/config.toml")||QFileInfo(configPath).canonicalFilePath()==QFileInfo(packaged).canonicalFilePath()))configPath=writableDefaultConfig(defaultConfig);
         auto cfg=Config::load(configPath);
-        logEvent("config.loaded",{{"path",configPath},{"trigger",cfg.triggerLabel},{"tap_ms",cfg.tapMs},{"hold_ms",cfg.holdMs},{"timeout_ms",cfg.timeoutMs}});
-        if(args.isSet("check-config")){printJson({{"valid",true},{"alphabet",cfg.alphabet},{"trigger",cfg.triggerLabel=="Cmd"?"double_cmd":"double_ctrl"}});return 0;}
+        logEvent("config.loaded",{{"path",configPath},{"trigger",cfg.trigger},{"tap_ms",cfg.tapMs},{"hold_ms",cfg.holdMs},{"timeout_ms",cfg.timeoutMs}});
+        if(args.isSet("check-config")){printJson({{"valid",true},{"alphabet",cfg.alphabet},{"trigger",cfg.trigger}});return 0;}
         if(args.isSet("doctor")){auto info=nativeDiagnostics();info["runtime"]="C++20 / Qt "+QString(qVersion());info["config"]=configPath;info["logs"]=logDirectory();printJson(info);return 0;}
         if(args.isSet("probe")){
             Backend backend(cfg,true);QProcess process;process.setProgram(QCoreApplication::applicationFilePath());process.setArguments({"--worker"});process.start();require(process.waitForStarted(3000),"작업 프로세스 시작 실패");

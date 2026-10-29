@@ -32,13 +32,14 @@ class MacPlatform:public NativePlatform {
         NativeKey k;auto raw=CGKeyCode(CGEventGetIntegerValueField(event,kCGKeyboardEventKeycode));k.code=raw==55?29:raw==54?97:4096+raw;
         if(type==kCGEventFlagsChanged){
             auto flags=CGEventGetFlags(event);
-            bool down=raw==55?(flags&NX_DEVICELCMDKEYMASK)!=0:raw==54?(flags&NX_DEVICERCMDKEYMASK)!=0:raw==56?(flags&NX_DEVICELSHIFTKEYMASK)!=0:raw==60?(flags&NX_DEVICERSHIFTKEYMASK)!=0:CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState,raw);
+            bool down=raw==55?(flags&NX_DEVICELCMDKEYMASK)!=0:raw==54?(flags&NX_DEVICERCMDKEYMASK)!=0:raw==56?(flags&NX_DEVICELSHIFTKEYMASK)!=0:raw==60?(flags&NX_DEVICERSHIFTKEYMASK)!=0:raw==59?(flags&NX_DEVICELCTLKEYMASK)!=0:raw==62?(flags&NX_DEVICERCTLKEYMASK)!=0:CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState,raw);
             k.down=down;k.up=!down;
         }else{k.down=type==kCGEventKeyDown;k.up=type==kCGEventKeyUp;}
         k.repeat=k.down&&(type==kCGEventFlagsChanged?self->pressed.contains(raw):CGEventGetIntegerValueField(event,kCGKeyboardEventAutorepeat)!=0);
         if(k.down)self->pressed.insert(raw);if(k.up)self->pressed.remove(raw);
+        k.controlSide=raw==59?1:raw==62?2:0;
         k.shift=raw==56||raw==60;
-        if(raw==54||raw==55||k.shift){for(CGKeyCode key=0;key<128;++key)if(key!=raw&&CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState,key)){k.otherHeld=true;break;}}
+        if(raw==54||raw==55||k.controlSide||k.shift){for(CGKeyCode key=0;key<128;++key)if(key!=raw&&CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState,key)){k.otherHeld=true;break;}}
         k.escape=raw==53;k.backspace=raw==51;k.letter=physicalLetter(raw);
         k.modified=CGEventGetFlags(event)&(kCGEventFlagMaskCommand|kCGEventFlagMaskControl|kCGEventFlagMaskAlternate|kCGEventFlagMaskShift);
         try{if(self->onKey&&self->onKey(k))return nullptr;}catch(...){if(self->onActivity)self->onActivity();}
