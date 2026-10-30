@@ -477,3 +477,25 @@ Gifiles `src/MacWindow.mm`의 Qt 6.11.2 Cocoa 전용 보정:
   역방향 키 해제 후 원래 방향 복귀, 최종 해제 후 정지를 화면으로 확인했다.
   여러 검사 사이 쉬는 시간도 fixture의 최대 간격에 포함되므로 42ms는 첫 단일
   유지 검사 수치다. macOS/Windows 네이티브 실행은 이 Linux 검증에 포함하지 않는다.
+
+## 2026-10-30 첫 웹 힌트 지연
+
+- 수동 힌트 수집은 자동 스크롤용 포커스·스크롤 지점 검증을 기다리지 않는다.
+  활성 창의 유일한 보이는 최상위 문서를 직접 찾고 본문 힌트를 먼저 반환한다.
+  브라우저 버튼은 기존 별도 worker가 뒤이어 추가한다.
+- Linux AT-SPI 속성을 기존 접근성 버스에서 24개 노드씩 읽기 전용으로 파이프라인한다.
+  Role/State/Extents/NActions/GetName/GetAll을 처리하며, 액션 판정에는 비현지화된
+  GetName을 사용한다. 미지원·형식 불일치 응답은 기존 네이티브 조회로 보완한다.
+  캐시는 요청마다 초기화하고 pending/reply는 정상·예외·시간 초과 경로에서 해제한다.
+  새 버스 연결이나 프로세스, 전역 메타데이터 캐시는 추가하지 않는다.
+- 창 root와 본문 document 참조를 구분해, 본문 수집 이후에도 현재 창의 제목·상태·크기를
+  다시 확인하고 이미 식별한 root를 재사용한다.
+- 같은 Chrome·48개 대상·6단 중첩 레이아웃에서 실제 앱의 첫 힌트 로그:
+  수정 전 2452ms, 수정 후 1084ms. 48개 모두 힌트가 표시됐다.
+- 실제 웹 회귀 fixture의 page_priority 단계에서 8개 필수 대상 모두 발견,
+  covered/disabled 제외, 첫 조회 181ms·반복 128/131ms. body 우선 stage=web 검증.
+  CTest 18개 통과. 이 수치는 Linux 실기 결과이며 다른 OS의 성능 측정은 아니다.
+- 재현: 브라우저 앞에 tests/fixtures/hint-latency.html 또는 web-hints.html을 열고
+  /usr/bin/python3 scripts/check-web-priority.py ~/.cache/gikey/cpp-build/gikey
+  (web-hints.html은 --fixture discovery). 진단은 입력·앱 재시작 없이 자체 worker를
+  정상 종료하며 전경 창이 바뀌면 측정 결과를 버린다.

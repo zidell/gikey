@@ -17,10 +17,12 @@
 #include <QHash>
 #include <QSet>
 #include <QTransform>
+#include <QScopeGuard>
 #include <algorithm>
 // Qt's 'signals' macro conflicts with GLib's GDBusSignalInfo declarations.
 #undef signals
 #include <atspi/atspi.h>
+#include "platform/atspi_batch.h"
 extern "C" int gtools_atspi_runtime_revision(void);
 
 
@@ -43,7 +45,7 @@ static bool isEnabled(AtspiStateSet *s){return state(s,ATSPI_STATE_ENABLED)||sta
 static bool isVisible(AtspiStateSet *s){return state(s,ATSPI_STATE_SHOWING)&&state(s,ATSPI_STATE_VISIBLE)&&!state(s,ATSPI_STATE_DEFUNCT);}
 struct Accessibility::Private {
     TerminalPaneSnapshot terminalPanes;
-    Ref<AtspiAccessible> desktop,root,webDocument;
+    Ref<AtspiAccessible> desktop,root,webDocument,preparedRoot;
     QRectF webViewport;
     QTransform webTransform;
     QHash<QString,Ref<AtspiAccessible>> nodes;
@@ -52,6 +54,12 @@ struct Accessibility::Private {
     QHash<QString,QString> customActions;
     QSet<QString> layoutNodes,bridgeNodes;
     QHash<QString,Ref<AtspiAccessible>> targetDocuments;
+    QHash<QString,Ref<AtspiAccessible>> parentCache;
+    Ref<AtspiAccessible> cachedParent(AtspiAccessible *node){
+        auto id=nodeId(node);auto it=parentCache.constFind(id);if(it!=parentCache.cend())return it.value();
+        auto parent=owned(checked([&](GError **e){return atspi_accessible_get_parent(node,e);}));
+        if(parentCache.size()<5000)parentCache.insert(id,parent);return parent;
+    }
     bool webHit(AtspiAccessible *document,const QTransform &transform,const Target &target){
         auto component=owned(atspi_accessible_get_component_iface(document));if(!component)return false;
         // Keep the center as the actual click point. A corner-only match must
@@ -61,20 +69,50 @@ struct Accessibility::Private {
         return webHintHit(nodes.value(target.id),hit,owned(static_cast<AtspiAccessible*>(g_object_ref(document))),
             [](const auto &node){return bool(node);},
             [](const auto &a,const auto &b){return nodeId(a.get())==nodeId(b.get());},
-            [](const auto &node){return owned(checked([&](GError **e){return atspi_accessible_get_parent(node.get(),e);}));},
+            [this](const auto &node){return cachedParent(node.get());},
             [this]{check();});
     }
-    QString primaryClick(AtspiAccessible *node){
-        auto action=owned(atspi_accessible_get_action_iface(node));if(!action)return {};
-        auto count=checked([&](GError **e){return atspi_action_get_n_actions(action.get(),e);});if(!count)return {};
-        auto value=checked([&](GError **e){return atspi_action_get_action_name(action.get(),0,e);});auto name=QString::fromUtf8(value);g_free(value);
-        return webClickAction(name)?name:QString();
+    struct NodeActions {QString primary;bool scroll=false;};
+    QHash<QString,NodeActions> actionCache;
+    NodeActions actions(AtspiAccessible *node){
+        auto id=nodeId(node);auto it=actionCache.constFind(id);if(it!=actionCache.cend())return it.value();
+        NodeActions result;auto action=owned(atspi_accessible_get_action_iface(node));
+        if(action){auto count=checked([&](GError **e){return atspi_action_get_n_actions(action.get(),e);});
+            if(count){auto value=checked([&](GError **e){return atspi_action_get_action_name(action.get(),0,e);});auto name=QString::fromUtf8(value);g_free(value);if(webClickAction(name))result.primary=name;}
+            for(int i=2;i<std::min(count,16);++i){auto value=checked([&](GError **e){return atspi_action_get_action_name(action.get(),i,e);});auto name=QString::fromUtf8(value);g_free(value);if(name.startsWith("scroll"))result.scroll=true;}
+        }
+        actionCache.insert(id,result);return result;
     }
-    bool scrollAction(AtspiAccessible *node){
-        auto action=owned(atspi_accessible_get_action_iface(node));if(!action)return false;
-        auto count=checked([&](GError **e){return atspi_action_get_n_actions(action.get(),e);});
-        for(int i=2;i<std::min(count,16);++i){auto value=checked([&](GError **e){return atspi_action_get_action_name(action.get(),i,e);});auto name=QString::fromUtf8(value);g_free(value);if(name.startsWith("scroll"))return true;}
-        return false;
+    QString primaryClick(AtspiAccessible *node){return actions(node).primary;}
+    bool scrollAction(AtspiAccessible *node){return actions(node).scroll;}
+    QHash<QString,Ref<AtspiStateSet>> stateCache;
+    QHash<QString,QRectF> boundsCache;
+    QHash<QString,QString> nameCache;
+    void batchMetadata(GArray *matches){
+        QHash<QString,AtspiAccessible*> known;known.insert(nodeId(root.get()),root.get());
+        for(guint i=0;i<matches->len;++i)if(auto n=g_array_index(matches,AtspiAccessible*,i))known.insert(nodeId(n),n);
+        auto rootBus=QString::fromUtf8(ATSPI_OBJECT(root.get())->app->bus_name);
+        for(guint first=0;first<matches->len;first+=24){
+            AtspiBatch batch;QHash<QString,int> counts;QHash<QString,QString> primary;
+            for(guint i=first;i<std::min(first+24,matches->len);++i){auto n=g_array_index(matches,AtspiAccessible*,i);if(!n)continue;
+                auto object=ATSPI_OBJECT(n);if(!object->app||QString::fromUtf8(object->app->bus_name)!=rootBus)continue;auto id=nodeId(n);
+                batch.add(n,"org.a11y.atspi.Accessible","GetRole",{},[&,id](auto &it){if(dbus_message_iter_get_arg_type(&it)!=DBUS_TYPE_UINT32)return;dbus_uint32_t role;dbus_message_iter_get_basic(&it,&role);auto text=atspi_role_get_name(AtspiRole(role));roleCache.insert(id,QString::fromUtf8(text).toLower());g_free(text);});
+                batch.add(n,"org.a11y.atspi.Accessible","GetState",{},[&,id](auto &it){if(dbus_message_iter_get_arg_type(&it)!=DBUS_TYPE_ARRAY)return;DBusMessageIter a;dbus_message_iter_recurse(&it,&a);auto states=owned(atspi_state_set_new(nullptr));
+                    for(int word=0;word<2&&dbus_message_iter_get_arg_type(&a)==DBUS_TYPE_UINT32;++word){dbus_uint32_t bits;dbus_message_iter_get_basic(&a,&bits);for(int b=0;b<32;++b)if(word*32+b<ATSPI_STATE_LAST_DEFINED&&(bits&(1u<<b)))atspi_state_set_add(states.get(),AtspiStateType(word*32+b));dbus_message_iter_next(&a);}stateCache.insert(id,states);});
+                batch.add(n,"org.a11y.atspi.Component","GetExtents",[&](auto m){dbus_uint32_t type=coordinates;dbus_message_append_args(m,DBUS_TYPE_UINT32,&type,DBUS_TYPE_INVALID);},[&,id](auto &it){if(dbus_message_iter_get_arg_type(&it)!=DBUS_TYPE_STRUCT)return;DBusMessageIter a;dbus_message_iter_recurse(&it,&a);int v[4];for(int j=0;j<4;++j){if(dbus_message_iter_get_arg_type(&a)!=DBUS_TYPE_INT32)return;dbus_message_iter_get_basic(&a,&v[j]);dbus_message_iter_next(&a);}boundsCache.insert(id,{double(v[0]),double(v[1]),double(v[2]),double(v[3])});});
+                batch.add(n,"org.freedesktop.DBus.Properties","Get",[](auto m){const char *iface="org.a11y.atspi.Action",*name="NActions";dbus_message_append_args(m,DBUS_TYPE_STRING,&iface,DBUS_TYPE_STRING,&name,DBUS_TYPE_INVALID);},[&,id](auto &it){if(dbus_message_iter_get_arg_type(&it)!=DBUS_TYPE_VARIANT)return;DBusMessageIter v;dbus_message_iter_recurse(&it,&v);if(dbus_message_iter_get_arg_type(&v)!=DBUS_TYPE_INT32)return;int count;dbus_message_iter_get_basic(&v,&count);counts.insert(id,count);});
+                batch.add(n,"org.a11y.atspi.Action","GetName",[](auto m){dbus_int32_t index=0;dbus_message_append_args(m,DBUS_TYPE_INT32,&index,DBUS_TYPE_INVALID);},[&,id](auto &it){if(dbus_message_iter_get_arg_type(&it)!=DBUS_TYPE_STRING)return;const char *name;dbus_message_iter_get_basic(&it,&name);primary.insert(id,QString::fromUtf8(name));});
+                batch.add(n,"org.freedesktop.DBus.Properties","GetAll",[](auto m){const char *iface="org.a11y.atspi.Accessible";dbus_message_append_args(m,DBUS_TYPE_STRING,&iface,DBUS_TYPE_INVALID);},[&,id](auto &it){if(dbus_message_iter_get_arg_type(&it)!=DBUS_TYPE_ARRAY)return;DBusMessageIter a;dbus_message_iter_recurse(&it,&a);
+                    for(int j=0;j<32&&dbus_message_iter_get_arg_type(&a)==DBUS_TYPE_DICT_ENTRY;++j){DBusMessageIter entry;dbus_message_iter_recurse(&a,&entry);if(dbus_message_iter_get_arg_type(&entry)!=DBUS_TYPE_STRING)break;const char *key;dbus_message_iter_get_basic(&entry,&key);dbus_message_iter_next(&entry);if(dbus_message_iter_get_arg_type(&entry)!=DBUS_TYPE_VARIANT)break;DBusMessageIter v;dbus_message_iter_recurse(&entry,&v);
+                        if(!strcmp(key,"Name")&&dbus_message_iter_get_arg_type(&v)==DBUS_TYPE_STRING){const char *name;dbus_message_iter_get_basic(&v,&name);nameCache.insert(id,QString::fromUtf8(name));}
+                        if(!strcmp(key,"Parent")&&dbus_message_iter_get_arg_type(&v)==DBUS_TYPE_STRUCT){DBusMessageIter ref;dbus_message_iter_recurse(&v,&ref);if(dbus_message_iter_get_arg_type(&ref)==DBUS_TYPE_STRING){const char *bus,*path;dbus_message_iter_get_basic(&ref,&bus);dbus_message_iter_next(&ref);if(dbus_message_iter_get_arg_type(&ref)==DBUS_TYPE_OBJECT_PATH){dbus_message_iter_get_basic(&ref,&path);auto parent=known.value(QString::fromUtf8(bus)+":"+QString::fromUtf8(path));if(parent)parentCache.insert(id,owned(static_cast<AtspiAccessible*>(g_object_ref(parent))));}}}
+                        dbus_message_iter_next(&a);
+                    }
+                });
+            }
+            batch.finish([this]{check();});
+            for(auto it=counts.cbegin();it!=counts.cend();++it)if(it.value()<=2&&(it.value()==0||primary.contains(it.key()))){auto name=primary.value(it.key());actionCache.insert(it.key(),{webClickAction(name)?name:QString(),false});}
+        }
     }
     QHash<QString,QString> roleCache;
     QString cachedRole(AtspiAccessible *node){auto id=nodeId(node);auto it=roleCache.constFind(id);if(it!=roleCache.cend())return it.value();auto role=roleName(node);roleCache.insert(id,role);return role;}
@@ -95,11 +133,11 @@ struct Accessibility::Private {
         // A compositor window ID is stable across focus/scroll checks. Reuse
         // the already identified root only after re-reading its live metadata.
         // This avoids a desktop/application sweep for every held-scroll frame.
-        if(root&&!window["menu"].toBool()&&!preparedWindow["menu"].toBool()
+        if(preparedRoot&&!window["menu"].toBool()&&!preparedWindow["menu"].toBool()
            &&!window["id"].toString().isEmpty()&&preparedWindow["id"]==window["id"]&&preparedWindow["pid"]==window["pid"]){
-            try{atspi_accessible_clear_cache_single(root.get());auto s=owned(atspi_accessible_get_state_set(root.get()));
-                if(!state(s.get(),ATSPI_STATE_DEFUNCT)&&state(s.get(),ATSPI_STATE_SHOWING)&&!window["title"].toString().isEmpty()&&nodeName(root.get())==window["title"].toString()){
-                    auto c=owned(atspi_accessible_get_component_iface(root.get()));if(c){offset=accessibleWindowOffset(nodeBounds(c.get()),window);preparedWindow=window;return;}
+            try{atspi_accessible_clear_cache_single(preparedRoot.get());auto s=owned(atspi_accessible_get_state_set(preparedRoot.get()));
+                if(!state(s.get(),ATSPI_STATE_DEFUNCT)&&state(s.get(),ATSPI_STATE_SHOWING)&&!window["title"].toString().isEmpty()&&nodeName(preparedRoot.get())==window["title"].toString()){
+                    auto c=owned(atspi_accessible_get_component_iface(preparedRoot.get()));if(c){offset=accessibleWindowOffset(nodeBounds(c.get()),window);root=preparedRoot;preparedWindow=window;return;}
                 }
             }catch(const std::exception &){check();}
         }
@@ -162,7 +200,7 @@ struct Accessibility::Private {
         // Match KWin's measured buffer rectangle instead of inferring margins
         // from the accessibility tree or stretching the root to client size.
         offset=accessibleWindowOffset(r,window);
-        diagnostics["coordinate_offset"]=QJsonArray{offset.x(),offset.y()};preparedWindow=window;
+        diagnostics["coordinate_offset"]=QJsonArray{offset.x(),offset.y()};preparedWindow=window;preparedRoot=root;
 
     }
     struct DocumentViewport {QRectF box;QTransform transform;AtspiCoordType type=ATSPI_COORD_TYPE_SCREEN;};
@@ -170,7 +208,7 @@ struct Accessibility::Private {
         QVector<Ref<AtspiAccessible>> chain;auto current=owned(static_cast<AtspiAccessible*>(g_object_ref(document)));
         for(int depth=0;current&&depth<40;++depth){
             check();chain.prepend(current);if(nodeId(current.get())==nodeId(root.get()))return chain;
-            current=owned(checked([&](GError **e){return atspi_accessible_get_parent(current.get(),e);}));
+            current=cachedParent(current.get());
         }
         throw std::runtime_error("웹 문서의 활성 창을 확인하지 못했습니다");
     }
@@ -198,6 +236,33 @@ struct Accessibility::Private {
             if(!raw.isEmpty())clip=clipToViewport(transform.mapRect(raw),clip);
         }
         throw std::runtime_error("웹 문서 viewport를 확인하지 못했습니다");
+    }
+    // Manual hints do not intercept body shortcuts and do not need a safe
+    // scroll point. Discover the single visible top-level document directly.
+    bool hintDocument(const QJsonObject &window){
+        if(!supportedWebBrowser(window)||window["menu"].toBool()||window["popup"].toBool())return false;
+        prepare(window);auto saved=budget;budget=std::min(budget,int(timer.elapsed())+150);
+        auto restore=qScopeGuard([&]{budget=saved;});
+        auto collection=owned(atspi_accessible_get_collection_iface(root.get()));if(!collection)return false;
+        auto required=owned(atspi_state_set_new(nullptr));atspi_state_set_add(required.get(),ATSPI_STATE_VISIBLE);
+        auto roles=g_array_new(FALSE,FALSE,sizeof(AtspiRole));AtspiRole role=ATSPI_ROLE_DOCUMENT_WEB;g_array_append_val(roles,role);
+        auto rule=owned(atspi_match_rule_new(required.get(),ATSPI_Collection_MATCH_ALL,nullptr,ATSPI_Collection_MATCH_ALL,roles,ATSPI_Collection_MATCH_ANY,nullptr,ATSPI_Collection_MATCH_ALL,FALSE));g_array_unref(roles);
+        auto matches=checked([&](GError **e){return atspi_collection_get_matches(collection.get(),rule.get(),ATSPI_Collection_SORT_ORDER_CANONICAL,33,TRUE,e);});
+        std::shared_ptr<GArray> result(matches,[](GArray *a){if(a){for(guint i=0;i<a->len;++i)if(auto n=g_array_index(a,AtspiAccessible*,i))g_object_unref(n);g_array_unref(a);}});
+        if(!matches||matches->len>=33)return false;
+        Ref<AtspiAccessible> selected;DocumentViewport view;
+        for(guint i=0;i<matches->len;++i){check();auto node=g_array_index(matches,AtspiAccessible*,i);if(!node)continue;
+            auto chain=documentChain(node);bool nested=false;
+            for(auto &ancestor:chain)if(nodeId(ancestor.get())!=nodeId(node)&&cachedRole(ancestor.get())=="document web"){nested=true;break;}
+            if(nested)continue;
+            auto states=owned(atspi_accessible_get_state_set(node));
+            if(!state(states.get(),ATSPI_STATE_VISIBLE)||state(states.get(),ATSPI_STATE_DEFUNCT)||!webPageUrl(documentUrl(node)))continue;
+            auto candidate=documentViewport(chain,node,window);if(candidate.box.isEmpty())continue;
+            if(selected)return false;selected=owned(static_cast<AtspiAccessible*>(g_object_ref(node)));view=candidate;
+        }
+        if(!selected)return false;
+        webDocument=selected;webViewport=view.box;webTransform=view.transform;nodeCoordinates.insert(nodeId(selected.get()),view.type);
+        return true;
     }
     QJsonObject webContext(const QJsonObject &window){
         if(!supportedWebBrowser(window)||window["menu"].toBool()||window["popup"].toBool())return {{"safe",false}};
@@ -256,7 +321,7 @@ struct Accessibility::Private {
             for(auto &match:matches){
                 ids.append(nodeId(match.get()));QStringList parents;auto current=match;
                 for(int depth=0;current&&depth<40;++depth){
-                    check();current=owned(checked([&](GError **e){return atspi_accessible_get_parent(current.get(),e);}));
+                    check();current=cachedParent(current.get());
                     if(!current)break;auto id=nodeId(current.get());if(parents.contains(id))break;parents.append(id);
                     if(id==nodeId(root.get()))break;
                 }
@@ -282,7 +347,7 @@ struct Accessibility::Private {
             if(role=="document web"){if(document)return {{"safe",false}};document=node;}
             chain.prepend(node);
             if(nodeId(node.get())==nodeId(root.get())){reached=true;break;}
-            node=owned(checked([&](GError **e){return atspi_accessible_get_parent(node.get(),e);}));
+            node=cachedParent(node.get());
         }
         require(reached&&document,"웹 본문 밖에 포커스가 있습니다");
         if(!implicitBody&&!webPageUrl(documentUrl(document.get())))return {{"safe",false}};
@@ -295,7 +360,7 @@ struct Accessibility::Private {
             for(int depth=0;hit&&depth<25;++depth){check();auto role=cachedRole(hit.get());if(nodeId(hit.get())==nodeId(document.get())){scrollPoint=point;pointFound=true;break;}
                 if(role=="scroll pane"||role=="scroll bar"||role=="document web")break;
                 if(auto action=owned(atspi_accessible_get_action_iface(hit.get()))){auto count=checked([&](GError **e){return atspi_action_get_n_actions(action.get(),e);});bool nestedScroll=false;for(int i=2;i<std::min(count,16);++i){auto text=checked([&](GError **e){return atspi_action_get_action_name(action.get(),i,e);});auto name=QString::fromUtf8(text);g_free(text);if(name.startsWith("scroll")){nestedScroll=true;break;}}if(nestedScroll)break;}
-                hit=owned(checked([&](GError **e){return atspi_accessible_get_parent(hit.get(),e);}));
+                hit=cachedParent(hit.get());
             }
             if(pointFound)break;
         }
@@ -328,6 +393,7 @@ struct Accessibility::Private {
             if(error){logEvent("atspi.collection_fallback",{{"error",QString::fromUtf8(error->message)}},"debug");g_error_free(error);}
             else if(matches){
                 require(matches->len<1500,"접근성 후보 수 제한에 도달했습니다");
+                batchMetadata(matches);
                 QSet<QString> attached;const auto rootId=nodeId(root.get());
                 for(guint i=0;i<matches->len;++i){check();auto raw=g_array_index(matches,AtspiAccessible*,i);if(!raw)continue;
                     auto role=cachedRole(raw);
@@ -337,7 +403,7 @@ struct Accessibility::Private {
                     }
                     auto current=owned(static_cast<AtspiAccessible*>(g_object_ref(raw)));int depth=0;
                     while(current&&nodeId(current.get())!=rootId){check();auto id=nodeId(current.get());if(attached.contains(id))break;
-                        auto parent=owned(checked([&](GError **e){return atspi_accessible_get_parent(current.get(),e);}));require(bool(parent),"접근성 후보의 창을 확인하지 못했습니다");
+                        auto parent=cachedParent(current.get());require(bool(parent),"접근성 후보의 창을 확인하지 못했습니다");
                         branches[nodeId(parent.get())].append(current);attached.insert(id);current=parent;require(++depth<=40,"접근성 후보 부모 조회 제한");
                     }
                 }
@@ -347,7 +413,7 @@ struct Accessibility::Private {
         struct Pending {Ref<AtspiAccessible> node;QStringList ancestors,scrollAncestors;int depth;QRectF clip;QTransform transform;bool insideDocument=false;Ref<AtspiAccessible> document;bool liveTree=false,remoteTree=false;};
         QVector<Pending> pending{{root,{},{},0,pageOnly?webViewport:rectFromJson(window["clientBox"]),pageOnly?webTransform:QTransform::fromTranslate(offset.x(),offset.y()),pageOnly,pageOnly?root:Ref<AtspiAccessible>(),false,pageOnly&&nodeCoordinates.value(nodeId(root.get()),coordinates)!=coordinates}};
         while(!pending.isEmpty()){
-            check();auto item=pending.takeLast();++visited;auto node=item.node;auto metadataStart=timer.nsecsElapsed();auto states=owned(atspi_accessible_get_state_set(node.get()));
+            check();auto item=pending.takeLast();++visited;auto node=item.node;auto metadataStart=timer.nsecsElapsed();auto states=stateCache.value(nodeId(node.get()));if(!states)states=owned(atspi_accessible_get_state_set(node.get()));
             if(state(states.get(),ATSPI_STATE_DEFUNCT))continue;
             QString role=cachedRole(node.get()),id=nodeId(node.get());metadataNs+=timer.nsecsElapsed()-metadataStart;if(chromeOnly&&role=="document web")continue;
             // Static text cannot be selected by a click hint. Avoid a geometry
@@ -355,7 +421,7 @@ struct Accessibility::Private {
             auto explicitClick=QString();
             if(item.insideDocument&&!clicks.contains(role)&&!isItemRole(role))explicitClick=primaryClick(node.get());
             if(explicitClick.isEmpty()&&(role=="static"||(role=="text"&&!state(states.get(),ATSPI_STATE_EDITABLE)&&childCount(node.get())==0)))continue;
-            auto comp=owned(atspi_accessible_get_component_iface(node.get()));bool visible=isVisible(states.get());
+            auto comp=boundsCache.contains(id)?owned(ATSPI_COMPONENT(g_object_ref(node.get()))):owned(atspi_accessible_get_component_iface(node.get()));bool visible=isVisible(states.get());
             if(role=="document web"&&item.remoteTree)visible=webDocumentVisible(state(states.get(),ATSPI_STATE_VISIBLE),state(states.get(),ATSPI_STATE_SHOWING),!item.clip.isEmpty());
             bool remoteBridge=false;
             if((role=="filler"||role=="embedded")&&childCount(node.get())==1){
@@ -396,7 +462,7 @@ struct Accessibility::Private {
             auto transform=item.transform;
             if(layout)layoutNodes.insert(id);
             auto document=role=="document web"?node:item.document;
-            if(comp){auto geometryStart=timer.nsecsElapsed();auto type=item.remoteTree?ATSPI_COORD_TYPE_WINDOW:coordinates;auto native=bounds(comp.get(),type);geometryNs+=timer.nsecsElapsed()-geometryStart;
+            if(comp){auto geometryStart=timer.nsecsElapsed();auto type=item.remoteTree?ATSPI_COORD_TYPE_WINDOW:coordinates;auto native=boundsCache.contains(id)?boundsCache.value(id):bounds(comp.get(),type);geometryNs+=timer.nsecsElapsed()-geometryStart;
                 nodeCoordinates.insert(id,type);
                 if(remoteContainer){
                     try{transform=embeddedViewportToHost(native,item.clip);native.moveTopLeft({0,0});}
@@ -446,7 +512,7 @@ struct Accessibility::Private {
                     }
                     actionNs+=timer.nsecsElapsed()-actionStart;
                     const bool container=scrollRoles.contains(role)||scrollAction||QStringList{"filler","panel","layered pane","tree","table","list"}.contains(role);
-                    if(clickable||scrollRoles.contains(role)||scrollAction)t.name=nodeName(node.get());
+                    if(clickable||scrollRoles.contains(role)||scrollAction)t.name=nameCache.contains(id)?nameCache.value(id):nodeName(node.get());
                     if(clickable||container||role=="scroll bar")nodes.insert(id,node);
                     if(clickable){targets.append(t);if(document)targetDocuments.insert(id,document);if(!explicitClick.isEmpty())customActions.insert(id,explicitClick);}
                     if(container){auto s=t;s.kind="scroll";containers.insert(id,s);}
@@ -526,7 +592,7 @@ struct Accessibility::Private {
                 if(name!=wanted.name)logEvent("accessibility.tab_label_changed",{},"debug");
             }
             if(nodeId(current.get())==nodeId(root.get()))break;
-            current=owned(checked([&](GError **e){return atspi_accessible_get_parent(current.get(),e);}));require(++depth<=40,"대상 부모 조회 제한");
+            current=cachedParent(current.get());require(++depth<=40,"대상 부모 조회 제한");
         }
         require(bool(current),"대상의 창이 변경되었습니다");auto clipped=raw.intersected(clip);
         require(std::abs(clipped.x()-wanted.box.x())<=2&&std::abs(clipped.y()-wanted.box.y())<=2&&std::abs(clipped.width()-wanted.box.width())<=2&&std::abs(clipped.height()-wanted.box.height())<=2,"대상이 이동했습니다");
@@ -546,7 +612,7 @@ Accessibility::Accessibility():d(std::make_unique<Private>()){
 }
 Accessibility::~Accessibility()=default;
 QJsonObject Accessibility::request(const QJsonObject &request){
-    try{d->timer.start();d->visited=0;d->roleCache.clear();d->metadataNs=d->geometryNs=d->actionNs=0;d->diagnostics={};d->errorCode=request.contains("wanted")?"target_validation_failed":"accessibility_query_failed";d->budget=request["budget_ms"].toInt(1000);auto w=request["window"].toObject();
+    try{d->timer.start();d->visited=0;d->roleCache.clear();d->actionCache.clear();d->parentCache.clear();d->stateCache.clear();d->boundsCache.clear();d->nameCache.clear();d->metadataNs=d->geometryNs=d->actionNs=0;d->diagnostics={};d->errorCode=request.contains("wanted")?"target_validation_failed":"accessibility_query_failed";d->budget=request["budget_ms"].toInt(1000);auto w=request["window"].toObject();
         if(request["operation"]=="web-context")return d->webContext(w);
         require(!rectFromJson(w["clientBox"]).isEmpty(),"활성 창 영역이 없습니다");
         if(request.contains("wanted")){
@@ -570,8 +636,10 @@ QJsonObject Accessibility::request(const QJsonObject &request){
         }
         if(request["operation"]=="browser-controls"){auto browser=withDecorationTargets(d->collect(w,false,true),w);browser["stage"]="browser";return browser;}
         if(request["page_priority"].toBool()){
-            bool safe=false;try{safe=d->webContext(w)["safe"].toBool();}catch(...){d->timer.restart();d->visited=0;}
-            if(safe){auto page=d->collect(w,true);if(!page["targets"].toArray().isEmpty()){page["stage"]="web";return page;}}
+            auto phase=d->timer.elapsed();bool pageFound=false;
+            try{pageFound=d->hintDocument(w);}catch(const std::exception &e){logEvent("atspi.hint_document_fallback",{{"error",QString::fromUtf8(e.what())}},"debug");}
+            logEvent("atspi.hint_document",{{"found",pageFound},{"elapsed_ms",d->timer.elapsed()-phase}},"debug");
+            if(pageFound){auto page=d->collect(w,true);if(!page["targets"].toArray().isEmpty()){page["stage"]="web";return page;}}
         }
         auto result=d->collect(w);
         if(result["targets"].toArray().isEmpty())if(auto target=terminalViewport(w)){result["targets"]=QJsonArray{target->json()};result["source"]="native-terminal-viewport";}
