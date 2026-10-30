@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Gikey DOM latency experiment",
+  "version": "0.1.0",
+  "description": "Display-only benchmark; does not replace Gikey or click page elements.",
+  "permissions": ["activeTab", "scripting"],
+  "host_permissions": ["http://127.0.0.1/*", "http://localhost/*", "https://etoland.co.kr/*", "https://www.etoland.co.kr/*"],
+  "background": {"service_worker": "worker.js"},
+  "action": {"default_title": "Benchmark DOM hints"},
+  "commands": {"show-hints": {"suggested_key": {"default": "Alt+Shift+G"}, "description": "Display experimental hints"}}
+}
