@@ -11,7 +11,8 @@ template<class F> static void until(F done){
     QElapsedTimer elapsed;elapsed.start();
     while(!done()){
         check(elapsed.elapsed()<3000,"controller response timed out");
-        QCoreApplication::processEvents();QThread::msleep(1);
+        QCoreApplication::processEvents();
+        if(qEnvironmentVariableIntValue("GIKEY_WORKER_STRESS_ITERATIONS"))QThread::yieldCurrentThread();else QThread::msleep(1);
     }
 }
 struct AppWorkerTest {
@@ -59,6 +60,15 @@ struct AppWorkerTest {
         check(app.targets[0].id=="standard"&&app.targets[0].code==firstCode,"supplement reassigned a visible hint key");
         check(!app.browserTargetIds.contains("standard")&&app.browserTargetIds.contains("custom"),"supplement routed standard validation to the wrong worker");
         app.cancel();
+        const int repetitions=qEnvironmentVariableIntValue("GIKEY_WORKER_STRESS_ITERATIONS");
+        for(int i=0;i<repetitions;++i){
+            app.request();app.cancel();until([&]{return app.workerReady;});
+            app.sendBrowser({{"request_id",QString("stress-%1").arg(i)}});app.cancel();
+            until([&]{return app.browserInFlightId.isEmpty()&&app.browserPending.isEmpty();});
+            check(app.worker.processId()==pid&&app.browserWorker.processId()==browserPid,"repeated cancellation leaked/replaced a worker");
+            check(!app.busy&&app.targets.isEmpty()&&app.buffer.isEmpty()&&app.browserBuffer.isEmpty(),"repeated cancellation retained pending state");
+            if(i%1000==0){printf("stress iteration=%d controller=%lld worker=%lld browser=%lld\n",i,QCoreApplication::applicationPid(),pid,browserPid);fflush(stdout);}
+        }
 
         app.sendBrowser({{"request_id","hung"},{"operation","hang"}});
         app.cancel();app.browserDeadline.start(40);
@@ -77,7 +87,10 @@ int main(int argc,char **argv){
         std::string line;
         while(std::getline(std::cin,line)){
             auto request=QJsonDocument::fromJson(QByteArray::fromStdString(line)).object();
-            QThread::msleep(request["operation"]=="hang"?10000:120);
+            auto repetitions=qEnvironmentVariableIntValue("GIKEY_WORKER_STRESS_ITERATIONS");
+            auto id=request["request_id"].toString();auto sequence=id.section('-',-1).toInt();
+            bool fast=repetitions>0&&(id.startsWith("stress-")||(sequence>2&&sequence<=repetitions+2));
+            if(request["operation"]=="hang")QThread::sleep(10);else if(!fast)QThread::msleep(120);
             auto reply=QJsonDocument(QJsonObject{{"request_id",request["request_id"]},{"error","fixture reply"}}).toJson(QJsonDocument::Compact);
             std::cout<<reply.constData()<<'\n'<<std::flush;
         }

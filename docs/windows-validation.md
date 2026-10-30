@@ -41,3 +41,43 @@ Edge AJAX fixture의 입력칸에서는 F/D/Q/X/W/E/T/R을 실제 키로 연속 
 - 물리 키의 장시간 누름·장치 분리·Caps Lock→Esc 리매핑, 관리자 앱·UAC·잠금·원격 세션, Firefox·내장 WebView의 실제 조작과 다음 로그인 자동 실행은 실기 통과로 주장하지 않는다. 편집기/장시간 누름의 공통 입력 상태 머신 검사는 자동 테스트에 포함된다.
 - UIA가 버튼 대신 문서 전체만 hit 결과로 반환하는 경우에는 유효한 버튼도 누락될 수 있다. 이 경우 Backspace 좌표 선택이 필요하다. 웹 자동 모드의 문서 중앙/가장자리 검증은 별도 경로다.
 - macOS/Linux 네이티브 실행은 이 Windows 작업에서 검사하지 않았다. Windows 어댑터와 빌드 스크립트를 수정했고, 공통 웹 발견 함수의 Windows 차단 조건을 제거했으며 기존 macOS/Linux 조건은 유지했다.
+
+## 2026-10-30 반복 사용과 워커 수명 감사
+
+`3dc0455`의 Windows Release 실행 파일에 대해 실제 UIA 워커를 재사용하며 10,000회 반복했다. 매회 별도 테스트 프로세스의 보이는 Win32 버튼 12개를 수집하고, 대상 하나를 재검증하고, 비웹 창의 웹 문맥을 조회하고, 잘못된 창 요청의 오류 응답을 처리하고, 힌트를 렌더링·해제했다. 입력을 보내거나 다른 앱의 접근성 트리를 읽지 않았다. 테스트 창 활성화에는 desk를 사용했다.
+
+| 지표 | 첫 요청 | 1,000회 | 10,000회 |
+|---|---:|---:|---:|
+| UIA 워커 private bytes | 4,792,320 | 5,541,888 | 5,902,336 |
+| UIA 워커 핸들 | 306 | 305 | 300 |
+| UIA 워커 스레드 | 12 | 11 | 10 |
+| UIA 워커 GDI / USER 객체 | 0 / 3 | 0 / 3 | 0 / 3 |
+| 진단 제어부 private bytes | 31,281,152 | 30,298,112 | 30,851,072 |
+| 진단 제어부 핸들 | 897 | 900 | 894 |
+
+진단 제어부는 QProcess와 실제 Overlay를 사용하는 별도 실행 파일이며 트레이 App 전체의 메모리 측정값은 아니다. 워커는 초기 할당 이후 1,000→10,000회 구간에서 약 0.34MiB 증가했다. 이 수치만으로 작은 누수와 할당자·UIA 내부 캐시를 구분하지 않는다. 요청 수에 비례하는 큰 메모리 증가, 핸들·GUI 객체 증가, 워커 프로세스 누적은 이 검사에서 관찰되지 않았다. 며칠간의 연속 상주나 모든 앱·웹 엔진의 누수 부재를 보증하는 결과는 아니다.
+
+같은 실행에서 워커의 EOF 정상 종료와 강제 종료를 번갈아 100회 재시작했고, 매회 원래 프로세스 핸들이 종료 신호를 보이는지 확인했다. 테스트 종료 후 남은 워커는 없었다. EOF 보완 후 실행 파일도 1,000회와 100회 재시작을 통과했다(워커 핸들 306→305, private bytes 4,673,536→5,410,816).
+
+실제 App 제어부는 별도 프로토콜 fixture 워커 두 개로 조회·취소·늦은 응답 처리를 각각 10,000회 반복했다. 두 워커 PID가 유지됐고 매회 대기 요청·응답 버퍼·힌트 상태가 비워졌다. 마지막에는 취소한 작업의 제한 시간이 멈춘 워커를 종료하는지 확인했다. `app-worker`와 `web-navigator-worker` 검사는 Windows/macOS에서도 빌드하도록 공통 테스트로 옮겼다.
+
+발견한 공통 결함은 부모 프로세스가 사라졌을 때의 종료 경로였다. stdin EOF에서 이벤트 루프에 quit만 예약하므로 네이티브 접근성 호출이 멈추면 워커가 남을 수 있었다. 수정 전 소스와 60초 정지 fixture를 링크한 재현은 8초 제한에 실패했다. 입력 스레드가 EOF 이후 5초 동안 정상 종료를 기다리다가 프로세스를 직접 종료하도록 수정했다. 추가 스레드를 만들지 않으며, 접근성 객체 생성 전부터 stdin을 관찰하므로 초기화 정지도 포함한다. 정상 EOF는 예약된 응답을 처리하고 정상 종료한다. 초기화 실패는 stdin이 열려 있어도 종료한다.
+
+최종 Windows Release 빌드와 자동 테스트 15개를 통과했다. 실제 macOS/Linux 빌드·자원 측정은 수행하지 않았다. 세 OS가 동일한 `worker.cpp`를 사용하며, 플랫폼별 UIA ComPtr·CFRef·GObject 소유권과 요청별 캐시 교체, QProcess 종료·응답 배출, 상한 4096개의 로그 큐와 24시간 로그 정리 경로는 코드로 확인했다.
+
+`run.ps1`로 `%LOCALAPPDATA%\gikey\local-run` 실행본도 갱신·재시작했다. 빌드 EXE와 실행본의 SHA-256 일치, 이전 앱과 진단 프로세스 종료, 새 앱 아래 워커 2개를 확인했다. 로그인 자동 실행은 기존의 꺼진 상태를 유지했다.
+
+재현 명령(Qt DLL 경로가 PATH에 있는 개발 PowerShell):
+
+```powershell
+.\run.ps1 -BuildOnly -Test
+cmake --build build --config Release --target gikey-resource-audit
+.\build\Release\gikey-resource-audit.exe "$PWD\build\Release\gikey.exe" 10000
+# 60초 안에 보이는 Gikey resource audit fixture 창을 활성화한다.
+# 테스트 도중 다른 창이 활성화되면 다른 앱을 조회하지 않고 실패한다.
+
+$env:QT_QPA_PLATFORM = 'offscreen'
+$env:GIKEY_WORKER_STRESS_ITERATIONS = '10000'
+.\build\Release\gikey-app-worker-tests.exe
+Remove-Item Env:GIKEY_WORKER_STRESS_ITERATIONS, Env:QT_QPA_PLATFORM
+```
