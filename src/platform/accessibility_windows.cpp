@@ -8,6 +8,8 @@
 #include "accessibility.h"
 #include "coordinates.h"
 #include "web_hints.h"
+#include "web_focus.h"
+#include "web_navigation.h"
 #include <QElapsedTimer>
 #include <QHash>
 #include <QJsonArray>
@@ -24,12 +26,25 @@ QString runtimeId(IUIAutomationElement *node){
     for(LONG i=first;i<=last;++i){int value=0;HRESULT hr=SafeArrayGetElement(array,&i,&value);if(FAILED(hr)){SafeArrayDestroy(array);checked(hr,"RuntimeId element");}parts.append(QString::number(value));}SafeArrayDestroy(array);return parts.join(':');
 }
 QString role(CONTROLTYPEID type){
-    switch(type){case UIA_ButtonControlTypeId:return "button";case UIA_CheckBoxControlTypeId:return "check box";case UIA_RadioButtonControlTypeId:return "radio button";case UIA_EditControlTypeId:return "entry";case UIA_HyperlinkControlTypeId:return "link";case UIA_ComboBoxControlTypeId:return "combo box";case UIA_MenuItemControlTypeId:return "menu item";case UIA_TabItemControlTypeId:return "page tab";case UIA_SpinnerControlTypeId:return "spin button";case UIA_ScrollBarControlTypeId:return "scroll bar";default:return "container";}
+    switch(type){case UIA_ButtonControlTypeId:case UIA_SplitButtonControlTypeId:return "button";case UIA_CheckBoxControlTypeId:return "check box";case UIA_RadioButtonControlTypeId:return "radio button";case UIA_EditControlTypeId:return "entry";case UIA_HyperlinkControlTypeId:return "link";case UIA_ComboBoxControlTypeId:return "combo box";case UIA_MenuItemControlTypeId:return "menu item";case UIA_TabItemControlTypeId:return "page tab";case UIA_SpinnerControlTypeId:return "spin button";case UIA_SliderControlTypeId:return "slider";case UIA_ListItemControlTypeId:return "list item";case UIA_TreeItemControlTypeId:return "tree item";case UIA_DataItemControlTypeId:return "table cell";case UIA_ScrollBarControlTypeId:return "scroll bar";default:return "container";}
 }
 QString webRole(CONTROLTYPEID type){
     switch(type){case UIA_GroupControlTypeId:return "grouping";case UIA_PaneControlTypeId:return "panel";case UIA_TextControlTypeId:return "static";case UIA_DocumentControlTypeId:return "document web";case UIA_ImageControlTypeId:return "image";case UIA_ListItemControlTypeId:return "list item";case UIA_TreeItemControlTypeId:return "tree item";case UIA_DataItemControlTypeId:return "table cell";case UIA_SliderControlTypeId:return "slider";case UIA_SplitButtonControlTypeId:return "button";default:return role(type);}
 }
 bool propertyBool(IUIAutomationElement *node,PROPERTYID property,bool cached=true){VARIANT value;VariantInit(&value);checked(cached?node->GetCachedPropertyValue(property,&value):node->GetCurrentPropertyValue(property,&value),"property");bool result=value.vt==VT_BOOL&&value.boolVal==VARIANT_TRUE;VariantClear(&value);return result;}
+bool scrollable(IUIAutomationElement *node,bool cached=true){return propertyBool(node,UIA_IsScrollPatternAvailablePropertyId,cached)&&(propertyBool(node,UIA_ScrollHorizontallyScrollablePropertyId,cached)||propertyBool(node,UIA_ScrollVerticallyScrollablePropertyId,cached));}
+bool editableText(IUIAutomationElement *node,CONTROLTYPEID type){
+    if(type==UIA_EditControlTypeId||type==UIA_ComboBoxControlTypeId||type==UIA_SpinnerControlTypeId||propertyBool(node,UIA_IsPasswordPropertyId,false))return true;
+    if(type!=UIA_DocumentControlTypeId&&propertyBool(node,UIA_IsValuePatternAvailablePropertyId,false)&&!propertyBool(node,UIA_ValueIsReadOnlyPropertyId,false))return true;
+    ComPtr<IUIAutomationTextPattern> pattern;
+    if(FAILED(node->GetCurrentPatternAs(UIA_TextPatternId,IID_PPV_ARGS(&pattern)))||!pattern)return false;
+    ComPtr<IUIAutomationTextRange> range;checked(pattern->get_DocumentRange(&range),"Text range");
+    VARIANT readOnly;VariantInit(&readOnly);checked(range->GetAttributeValue(UIA_IsReadOnlyAttributeId,&readOnly),"Text read-only");
+    // A layout ancestor can contain both editors and ordinary text, yielding
+    // UIA's mixed/unsupported sentinel. Only explicit writable text is editor
+    // evidence; direct Edit/Value controls are handled above.
+    bool editable=readOnly.vt==VT_BOOL&&readOnly.boolVal==VARIANT_FALSE;VariantClear(&readOnly);return editable;
+}
 AccessibilityCapabilities capabilities(IUIAutomationElement *node,bool enabled,bool visible,bool cached=true){
     AccessibilityCapabilities c;c.enabled=enabled;c.visible=visible;
     c.invokable=propertyBool(node,UIA_IsInvokePatternAvailablePropertyId,cached)||propertyBool(node,UIA_IsTogglePatternAvailablePropertyId,cached)||propertyBool(node,UIA_IsExpandCollapsePatternAvailablePropertyId,cached);
@@ -38,9 +53,9 @@ AccessibilityCapabilities capabilities(IUIAutomationElement *node,bool enabled,b
     c.adjustable=propertyBool(node,UIA_IsRangeValuePatternAvailablePropertyId,cached)&&!propertyBool(node,UIA_RangeValueIsReadOnlyPropertyId,cached);
     return c;
 }
-bool webDocument(IUIAutomationElement *node,CONTROLTYPEID type){
+bool webDocument(IUIAutomationElement *node,CONTROLTYPEID type,bool cached=true){
     if(type!=UIA_DocumentControlTypeId)return false;
-    BSTR value=nullptr;checked(node->get_CachedFrameworkId(&value),"FrameworkId");auto framework=QString::fromWCharArray(value);SysFreeString(value);
+    BSTR value=nullptr;checked(cached?node->get_CachedFrameworkId(&value):node->get_CurrentFrameworkId(&value),"FrameworkId");auto framework=QString::fromWCharArray(value);SysFreeString(value);
     return QStringList{"Chrome","Chromium","Gecko"}.contains(framework,Qt::CaseInsensitive);
 }
 }
@@ -62,6 +77,7 @@ struct Accessibility::Private {
             checked(CoCreateInstance(CLSID_CUIAutomation,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(automation.GetAddressOf())),"Create");
             checked(automation->CreateCacheRequest(&cache),"CreateCacheRequest");
             for(PROPERTYID p:{UIA_ControlTypePropertyId,UIA_NamePropertyId,UIA_IsEnabledPropertyId,UIA_IsOffscreenPropertyId,UIA_BoundingRectanglePropertyId,UIA_IsScrollPatternAvailablePropertyId,UIA_IsInvokePatternAvailablePropertyId,UIA_FrameworkIdPropertyId,UIA_IsTogglePatternAvailablePropertyId,UIA_IsExpandCollapsePatternAvailablePropertyId,UIA_IsSelectionItemPatternAvailablePropertyId,UIA_IsValuePatternAvailablePropertyId,UIA_ValueIsReadOnlyPropertyId,UIA_IsRangeValuePatternAvailablePropertyId,UIA_RangeValueIsReadOnlyPropertyId})checked(cache->AddProperty(p),"AddProperty");
+            for(PROPERTYID p:{UIA_ScrollHorizontallyScrollablePropertyId,UIA_ScrollVerticallyScrollablePropertyId})checked(cache->AddProperty(p),"Add scroll property");
             checked(cache->put_TreeScope(TreeScope_Element),"cache scope");checked(automation->CreateTrueCondition(&condition),"TrueCondition");checked(automation->get_RawViewWalker(&walker),"TreeWalker");
         }catch(...){cache.Reset();condition.Reset();walker.Reset();automation.Reset();CoUninitialize();comOwned=false;throw;}
     }
@@ -70,12 +86,65 @@ struct Accessibility::Private {
     bool hit(const Stored &stored,const QRectF &box,const QJsonObject &w){
         auto point=logicalToNative(box.center(),w["displays"].toArray());POINT position{LONG(std::lround(point.x())),LONG(std::lround(point.y()))};
         ComPtr<IUIAutomationElement> found;checked(automation->ElementFromPoint(position,&found),"ElementFromPoint");
+        if(stored.document&&found){BOOL onlyDocument=FALSE;checked(automation->CompareElements(found.Get(),stored.document.Get(),&onlyDocument),"Hit document");if(onlyDocument)return false;}
         return webHintHit(stored.element,found,stored.document,
             [](const auto &node){return node.Get()!=nullptr;},
             [this](const auto &a,const auto &b){BOOL same=FALSE;checked(automation->CompareElements(a.Get(),b.Get(),&same),"CompareElements");return same!=FALSE;},
             [this](const auto &node){ComPtr<IUIAutomationElement> parent;checked(walker->GetParentElement(node.Get(),&parent),"Parent");return parent;},[this]{check();});
     }
     void foreground(const QJsonObject &w){auto hwnd=reinterpret_cast<HWND>(quintptr(w["id"].toString().toULongLong()));require(hwnd&&IsWindow(hwnd)&&GetForegroundWindow()==hwnd,"활성 창이 변경되었습니다");DWORD pid=0;GetWindowThreadProcessId(hwnd,&pid);require(int(pid)==w["pid"].toInt(),"창의 프로세스가 변경되었습니다");}
+    QJsonObject webContext(const QJsonObject &w){
+        foreground(w);ComPtr<IUIAutomationElement> window,focus,document;
+        auto hwnd=reinterpret_cast<HWND>(quintptr(w["id"].toString().toULongLong()));
+        checked(automation->ElementFromHandle(hwnd,&window),"Web window");
+        checked(automation->GetFocusedElement(&focus),"Focused element");
+        if(!focus)return {{"safe",false},{"reason","focus-changing"}};
+        auto focusId=runtimeId(focus.Get());auto node=focus;
+        bool reached=false,text=false,allowed=true;QStringList roles;QVector<ComPtr<IUIAutomationElement>> chain;
+        auto unavailable=[&](QString reason){return QJsonObject{{"safe",false},{"reason",reason},{"focusRole",roles.value(0)},{"focusPath",QJsonArray::fromStringList(roles)}};};
+        for(int depth=0;node&&depth<40;++depth){
+            check();++visited;CONTROLTYPEID type=0;BOOL offscreen=FALSE,enabled=FALSE;
+            checked(node->get_CurrentControlType(&type),"Focus type");checked(node->get_CurrentIsOffscreen(&offscreen),"Focus visibility");checked(node->get_CurrentIsEnabled(&enabled),"Focus enabled");
+            // A clicked body control can retain keyboard focus after scrolling
+            // out of its viewport. The visible document/window ancestors and
+            // a fresh hit point still have to pass below; editors still pass.
+            if(!enabled||(offscreen&&(type==UIA_DocumentControlTypeId||document)))return unavailable("hidden-node");
+            auto semantic=webRole(type);roles.append(semantic);
+            if(!document)text|=editableText(node.Get(),type);
+            if(depth==0&&!webBodyFocus(semantic))allowed=false;
+            if(type==UIA_MenuControlTypeId||type==UIA_MenuBarControlTypeId||type==UIA_MenuItemControlTypeId||type==UIA_ToolBarControlTypeId)allowed=false;
+            if(webDocument(node.Get(),type,false)){if(document)return unavailable("nested-document");document=node;}
+            chain.prepend(node);BOOL same=FALSE;checked(automation->CompareElements(node.Get(),window.Get(),&same),"Focus window");if(same){reached=true;break;}
+            ComPtr<IUIAutomationElement> parent;checked(walker->GetParentElement(node.Get(),&parent),"Focus parent");node=parent;
+        }
+        foreground(w);if(!reached)return unavailable("focus-changing");
+        if(text)return {{"safe",false},{"textInput",true},{"focus",focusId},{"focusRole",roles.value(0)},{"focusPath",QJsonArray::fromStringList(roles)}};
+        if(!allowed||!document)return unavailable(allowed?"no-document":"non-body-role");
+        // Read only the document URL; never read an editor's Value property.
+        VARIANT value;VariantInit(&value);checked(document->GetCurrentPropertyValue(UIA_ValueValuePropertyId,&value),"Document URL");
+        auto url=value.vt==VT_BSTR?QString::fromWCharArray(value.bstrVal):QString();VariantClear(&value);
+        if(!webPageUrl(url))return unavailable("unsupported-url");
+        auto clip=rectFromJson(w["nativeClientBox"]);QRectF page;
+        for(auto &item:chain){check();RECT bounds{};checked(item->get_CurrentBoundingRectangle(&bounds),"Web bounds");auto r=rect(bounds);if(!r.isEmpty())clip=clipToViewport(r,clip);
+            BOOL same=FALSE;checked(automation->CompareElements(item.Get(),document.Get(),&same),"Web document");if(same){page=clip;break;}}
+        if(page.isEmpty())return unavailable("invalid-viewport");
+        QPointF point;bool found=false;
+        for(auto candidate:webScrollPoints(page)){
+            check();ComPtr<IUIAutomationElement> current;POINT p{LONG(std::lround(candidate.x())),LONG(std::lround(candidate.y()))};checked(automation->ElementFromPoint(p,&current),"Web scroll hit");
+            for(int depth=0;current&&depth<30;++depth){
+                check();BOOL same=FALSE;checked(automation->CompareElements(current.Get(),document.Get(),&same),"Scroll document");if(same){point=candidate;found=true;break;}
+                CONTROLTYPEID type=0;checked(current->get_CurrentControlType(&type),"Scroll type");if(type==UIA_DocumentControlTypeId||type==UIA_ScrollBarControlTypeId||scrollable(current.Get(),false))break;
+                ComPtr<IUIAutomationElement> parent;checked(walker->GetParentElement(current.Get(),&parent),"Scroll parent");current=parent;
+            }
+            if(found)break;
+        }
+        if(!found)return unavailable("scroll-target-changing");
+        auto logical= nativeToLogical(page,w["displays"].toArray());
+        auto displayPoint=nativeToLogical(QRectF(point,QSizeF(1,1)),w["displays"].toArray()).topLeft();
+        QJsonObject result{{"safe",true},{"focus",focusId},{"document",runtimeId(document.Get())},{"viewport",rectToJson(logical)},{"scrollPoint",QJsonArray{displayPoint.x(),displayPoint.y()}}};
+        if(!webContextSafe(result,rectFromJson(w["clientBox"])))return unavailable("invalid-viewport");
+        return result;
+    }
     QJsonObject collect(const QJsonObject &w){
         foreground(w);observed=GetForegroundWindow();nodes.clear();root.Reset();checked(automation->ElementFromHandleBuildCache(observed,cache.Get(),&root),"ElementFromHandle");
         struct Pending{ComPtr<IUIAutomationElement> node;QStringList ancestors;QRectF clip;int depth;ComPtr<IUIAutomationElement> document;};
@@ -86,13 +155,13 @@ struct Accessibility::Private {
             if(offscreen)continue;auto raw=rect(rawRect);
             auto document=webDocument(node.Get(),type)?node:item.document;
             auto id=runtimeId(node.Get());QString semantic=document.Get()?webRole(type):role(type);
-            bool scroll=propertyBool(node.Get(),UIA_IsScrollPatternAvailablePropertyId);
+            bool scroll=scrollable(node.Get())||webDocument(node.Get(),type);
             bool boundary=scroll||(document.Get()&&type==UIA_DocumentControlTypeId);
             auto geometry=webHintGeometry(raw,item.clip,webHintLayout(document.Get()!=nullptr,semantic,boundary),boundary);
             auto clip=geometry.target;if(!geometry.descend)continue;
             auto c=capabilities(node.Get(),enabled,!offscreen);
-            bool clickable=document.Get()?webHintCandidate(semantic,c):semantic!="container"&&semantic!="scroll bar";
-            if(!document.Get()&&!clickable&&semantic=="container")clickable=propertyBool(node.Get(),UIA_IsInvokePatternAvailablePropertyId);
+            bool clickable=document.Get()?webHintCandidate(semantic,c):semantic!="scroll bar"&&semantic!="container"&&webHintCandidate(semantic,c);
+            if(!document.Get()&&semantic=="container")clickable=type==UIA_CustomControlTypeId?isClickCandidate(c):type==UIA_DocumentControlTypeId&&c.editable;
             if(enabled&&!raw.isEmpty()&&clip.width()>=3&&clip.height()>=3&&(clickable||scroll)){
                 Target t;t.id=id;t.role=clickable?(semantic=="container"?"button":semantic):"scroll pane";t.name=name(node.Get(),true);t.ancestors=item.ancestors;t.box=nativeToLogical(clip,w["displays"].toArray());nodes.insert(id,{node,type,document,c});
                 if(clickable)targets.append(t);
@@ -108,9 +177,9 @@ struct Accessibility::Private {
         auto clip=rectFromJson(w["nativeClientBox"]);QRectF native;int depth=0;bool reached=false,inDocument=stored.document.Get()!=nullptr;
         while(current){check();BOOL enabled=FALSE,offscreen=FALSE;RECT bounds{};checked(current->get_CurrentIsEnabled(&enabled),"Enabled");checked(current->get_CurrentIsOffscreen(&offscreen),"Offscreen");require(!offscreen,"대상이 화면 밖에 있습니다");checked(current->get_CurrentBoundingRectangle(&bounds),"Bounds");auto r=rect(bounds);
             CONTROLTYPEID type=0;checked(current->get_CurrentControlType(&type),"ControlType");
-            if(depth==0){require(enabled&&type==stored.type&&name(current.Get(),false)==wanted.name&&runtimeId(current.Get())==wanted.id,"대상이 변경되었습니다");native=r;
+            if(depth==0){require(enabled&&type==stored.type&&matchesTargetLabel(wanted,name(current.Get(),false))&&runtimeId(current.Get())==wanted.id,"대상이 변경되었습니다");native=r;
                 if(wanted.kind=="click"&&stored.document.Get()){auto c=capabilities(current.Get(),enabled,!offscreen,false);require(webHintCandidate(webRole(type),c)&&c.interactionClass()==stored.capabilities.interactionClass(),"대상의 상호작용 방식이 변경되었습니다");}}
-            bool boundary=propertyBool(current.Get(),UIA_IsScrollPatternAvailablePropertyId,false)||(inDocument&&type==UIA_DocumentControlTypeId);
+            bool boundary=scrollable(current.Get(),false)||(inDocument&&type==UIA_DocumentControlTypeId);
             auto geometry=webHintGeometry(r,clip,depth>0&&webHintLayout(inDocument,webRole(type),boundary),boundary);
             clip=depth==0?geometry.target:geometry.children;require(!clip.isEmpty(),"대상이 viewport 밖에 있습니다");
             if(stored.document.Get()){BOOL document=FALSE;checked(automation->CompareElements(current.Get(),stored.document.Get(),&document),"Compare document");if(document)inDocument=false;}
@@ -125,4 +194,4 @@ struct Accessibility::Private {
 };
 Accessibility::Accessibility():d(std::make_unique<Private>()){}
 Accessibility::~Accessibility()=default;
-QJsonObject Accessibility::request(const QJsonObject &r){try{d->timer.start();d->visited=0;d->budget=r["budget_ms"].toInt(1000);auto w=r["window"].toObject();if(r["operation"]=="web-context")return {{"safe",false}};if(r.contains("wanted"))return d->validate(w,Target::fromJson(r["wanted"].toObject()));return d->collect(w);}catch(const std::exception &e){return {{"error",QString::fromUtf8(e.what())}};}}
+QJsonObject Accessibility::request(const QJsonObject &r){try{d->timer.start();d->visited=0;d->budget=r["budget_ms"].toInt(1000);auto w=r["window"].toObject();if(r["operation"]=="web-context")return d->webContext(w);if(r.contains("wanted"))return d->validate(w,Target::fromJson(r["wanted"].toObject()));return d->collect(w);}catch(const std::exception &e){return {{"error",QString::fromUtf8(e.what())}};}}

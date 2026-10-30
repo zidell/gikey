@@ -8,10 +8,13 @@
 #include <QScreen>
 #include <QSet>
 #include <QJsonArray>
+#include <QSettings>
+#include "windows_keys.h"
 #include <algorithm>
 #include <cmath>
 namespace {
 constexpr ULONG_PTR marker=0x47495649; // GIVI; only our injected events bypass cancellation.
+bool reverseWheel(){QSettings mouse("HKEY_CURRENT_USER\\Control Panel\\Mouse",QSettings::NativeFormat);return mouse.value("ReverseMouseWheelDirection",0).toInt()!=0;}
 QString physicalLetter(DWORD scan){
     switch(scan){
 #define K(code,text) case code:return QStringLiteral(text);
@@ -49,23 +52,27 @@ QJsonArray displayMap(){
 class WindowsPlatform:public NativePlatform {
     HHOOK keyboard=nullptr,mouse=nullptr;
     QSet<DWORD> pressed;
+    // Explicit local test opt-in. Ordinary injected input still cancels hints.
+    const ULONG_PTR testMarker=ULONG_PTR(qEnvironmentVariable("GIKEY_TEST_INPUT_MARKER").toULongLong(nullptr,16));
     static WindowsPlatform *active;
     static LRESULT CALLBACK keyboardProc(int code,WPARAM message,LPARAM data){
         if(code<0||!active)return CallNextHookEx(nullptr,code,message,data);
         auto e=reinterpret_cast<KBDLLHOOKSTRUCT*>(data);
         if(e->dwExtraInfo==marker)return CallNextHookEx(nullptr,code,message,data);
-        if(e->flags&LLKHF_INJECTED){NativeActivity a;a.cause=NativeActivity::InjectedKey;a.nativeType=unsigned(message);a.injected=true;active->activity(a);return CallNextHookEx(nullptr,code,message,data);}
+        if((e->flags&LLKHF_INJECTED)&&(!active->testMarker||e->dwExtraInfo!=active->testMarker)){NativeActivity a;a.cause=NativeActivity::InjectedKey;a.nativeType=unsigned(message);a.injected=true;active->activity(a);return CallNextHookEx(nullptr,code,message,data);}
         NativeKey k;DWORD vk=e->vkCode;bool extended=(e->flags&LLKHF_EXTENDED)!=0;
+        const DWORD scan=e->scanCode?e->scanCode:MapVirtualKeyW(vk,MAPVK_VK_TO_VSC);
         if(vk==VK_CONTROL)vk=extended?VK_RCONTROL:VK_LCONTROL;
-        if(vk==VK_SHIFT)vk=e->scanCode==54?VK_RSHIFT:VK_LSHIFT;
-        k.code=vk==VK_LCONTROL?29:vk==VK_RCONTROL?97:e->scanCode+(extended?256:0);
+        if(vk==VK_SHIFT)vk=scan==54?VK_RSHIFT:VK_LSHIFT;
+        k.code=vk==VK_LCONTROL?29:vk==VK_RCONTROL?97:scan+(extended?256:0);
         k.down=message==WM_KEYDOWN||message==WM_SYSKEYDOWN;k.up=message==WM_KEYUP||message==WM_SYSKEYUP;
         k.repeat=k.down&&active->pressed.contains(vk);if(k.down)active->pressed.insert(vk);if(k.up)active->pressed.remove(vk);
         k.capsLock=vk==VK_CAPITAL;
         k.controlSide=vk==VK_LCONTROL?1:vk==VK_RCONTROL?2:0;
-        k.shift=e->scanCode==42||e->scanCode==54;
-        if(k.code==29||k.code==97||k.shift||k.capsLock){for(int i=1;i<256;++i)if(i!=VK_CONTROL&&(!k.shift||i!=VK_SHIFT)&&i!=int(vk)&&(GetAsyncKeyState(i)&0x8000)){k.otherHeld=true;break;}}
-        k.escape=vk==VK_ESCAPE;k.backspace=vk==VK_BACK;k.letter=physicalLetter(e->scanCode);
+        k.shift=scan==42||scan==54;
+        if(k.code==29||k.code==97||k.shift||k.capsLock){for(int i=1;i<256;++i)if(i!=VK_CONTROL&&(!k.shift||i!=VK_SHIFT)&&i!=int(vk)&&(active->pressed.contains(i)||(windowsAsyncHeldKey(i)&&(GetAsyncKeyState(i)&0x8000)))){k.otherHeld=true;break;}}
+        k.escape=vk==VK_ESCAPE;k.backspace=vk==VK_BACK;k.letter=physicalLetter(scan);
+        k.modified=(GetAsyncKeyState(VK_CONTROL)|GetAsyncKeyState(VK_MENU)|GetAsyncKeyState(VK_SHIFT)|GetAsyncKeyState(VK_LWIN)|GetAsyncKeyState(VK_RWIN))&0x8000;
         try{if(active->onKey&&active->onKey(k))return 1;}catch(...){NativeActivity a;a.cause=NativeActivity::KeyException;a.nativeType=unsigned(message);active->activity(a);}
         return CallNextHookEx(nullptr,code,message,data);
     }
@@ -92,7 +99,9 @@ public:
         if(nativeClient.isEmpty())return {};
         auto displays=displayMap();GUITHREADINFO gui{};gui.cbSize=sizeof(gui);bool popup=GetGUIThreadInfo(thread,&gui)&&(gui.flags&(GUI_INMENUMODE|GUI_POPUPMENUMODE));
         wchar_t title[1024]{};GetWindowTextW(hwnd,title,1024);
-        return {{"id",QString::number(reinterpret_cast<quintptr>(hwnd))},{"pid",int(pid)},{"title",QString::fromWCharArray(title)},
+        QString app;HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);
+        if(process){wchar_t path[32768]{};DWORD size=32768;if(QueryFullProcessImageNameW(process,0,path,&size))app=QString::fromWCharArray(path,int(size)).section('\\',-1).toLower();CloseHandle(process);}
+        return {{"id",QString::number(reinterpret_cast<quintptr>(hwnd))},{"pid",int(pid)},{"app",app},{"title",QString::fromWCharArray(title)},
             {"box",rectToJson(nativeToLogical(native,displays))},{"clientBox",rectToJson(nativeToLogical(nativeClient,displays))},
             {"nativeBox",rectToJson(native)},{"nativeClientBox",rectToJson(nativeClient)},{"displays",displays},{"popup",popup},{"locked",!unlocked()}};
     }
@@ -108,16 +117,61 @@ public:
         INPUT inputs[3]{};for(auto &i:inputs){i.type=INPUT_MOUSE;i.mi.dwExtraInfo=marker;}
         inputs[0].mi.dwFlags=MOUSEEVENTF_MOVE|MOUSEEVENTF_ABSOLUTE|MOUSEEVENTF_VIRTUALDESK;
         inputs[0].mi.dx=LONG(std::clamp((point.x()-left)*65535./(width-1),0.,65535.));inputs[0].mi.dy=LONG(std::clamp((point.y()-top)*65535./(height-1),0.,65535.));
-        if(wheel){inputs[1].mi.dwFlags=MOUSEEVENTF_WHEEL;inputs[1].mi.mouseData=DWORD(-wheel*WHEEL_DELTA);return SendInput(2,inputs,sizeof(INPUT))==2;}
+        if(wheel){inputs[1].mi.dwFlags=MOUSEEVENTF_WHEEL;inputs[1].mi.mouseData=DWORD(windowsWheelDelta(wheel*WHEEL_DELTA,reverseWheel()));return SendInput(2,inputs,sizeof(INPUT))==2;}
         inputs[1].mi.dwFlags=MOUSEEVENTF_LEFTDOWN;inputs[2].mi.dwFlags=MOUSEEVENTF_LEFTUP;
         if(newTab){INPUT modified[]{inputs[0],keyInput(VK_LCONTROL),keyInput(VK_LSHIFT),inputs[1],inputs[2],keyInput(VK_LSHIFT,true),keyInput(VK_LCONTROL,true)};return sendSequence(modified,7);}
         return sendSequence(inputs,3);
     }
+    bool plainWindow(const QJsonObject &expected){
+        if(!sameWindow(expected,snapshot())||!unlocked())return false;
+        for(int key:{VK_CONTROL,VK_MENU,VK_SHIFT,VK_LWIN,VK_RWIN})if(GetAsyncKeyState(key)&0x8000)return false;
+        return true;
+    }
+    bool shortcut(const WebShortcut &chord,const QJsonObject &expected) override {
+        if(!plainWindow(expected))return false;
+        WORD key=chord.key=="tab"?VK_TAB:chord.key=="["?VK_BROWSER_BACK:chord.key=="w"?'W':chord.key=="t"?'T':chord.key=="r"?'R':0;
+        if(!key)return false;
+        QVector<INPUT> inputs;QVector<WORD> modifiers;
+        bool back=chord.key=="["&&chord.command;
+        if(!back&&(chord.control||chord.command))modifiers.append(VK_LCONTROL);
+        if(chord.shift)modifiers.append(VK_LSHIFT);
+        if(chord.alt&&!back)modifiers.append(VK_LMENU);
+        for(auto modifier:modifiers)inputs.append(keyInput(modifier));
+        inputs.append(keyInput(key));inputs.append(keyInput(key,true));
+        for(auto it=modifiers.crbegin();it!=modifiers.crend();++it)inputs.append(keyInput(*it,true));
+        return sendSequence(inputs.data(),UINT(inputs.size()));
+    }
+    bool replay(const QString &text,const QJsonObject &expected) override {
+        if(!plainWindow(expected))return false;
+        QVector<INPUT> inputs;
+        for(auto ch:text){if(ch<'a'||ch>'z')return false;for(bool up:{false,true}){auto i=keyInput(0,up);i.ki.wScan=WORD(MapVirtualKeyW(ch.toUpper().unicode(),MAPVK_VK_TO_VSC));i.ki.dwFlags|=KEYEVENTF_SCANCODE;inputs.append(i);}}
+        return inputs.isEmpty()||sendSequence(inputs.data(),UINT(inputs.size()));
+    }
+    bool scrollPixels(const QPointF &point,int pixels,const QJsonObject &expected) override {
+        // Shared ScrollPolicy uses 120 wheel units per configured step; the
+        // web engine presents that as 48 pixel units. Preserve half-units.
+        wheelRemainder+=pixels*120.0/48.0;auto amount=int(std::lround(wheelRemainder));wheelRemainder-=amount;
+        if(!amount)return true;
+        if(!plainWindow(expected))return false;
+        auto native=logicalToNative(point,expected["displays"].toArray());
+        POINT position{LONG(std::lround(native.x())),LONG(std::lround(native.y()))};
+        auto under=WindowFromPoint(position);if(!under||GetAncestor(under,GA_ROOT)!=reinterpret_cast<HWND>(quintptr(expected["id"].toString().toULongLong())))return false;
+        if(!rectFromJson(expected["clientBox"]).contains(point))return false;
+        int left=GetSystemMetrics(SM_XVIRTUALSCREEN),top=GetSystemMetrics(SM_YVIRTUALSCREEN),width=GetSystemMetrics(SM_CXVIRTUALSCREEN),height=GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        if(width<2||height<2)return false;
+        INPUT inputs[2]{};for(auto &i:inputs){i.type=INPUT_MOUSE;i.mi.dwExtraInfo=marker;}
+        inputs[0].mi.dwFlags=MOUSEEVENTF_MOVE|MOUSEEVENTF_ABSOLUTE|MOUSEEVENTF_VIRTUALDESK;
+        inputs[0].mi.dx=LONG(std::clamp((native.x()-left)*65535./(width-1),0.,65535.));inputs[0].mi.dy=LONG(std::clamp((native.y()-top)*65535./(height-1),0.,65535.));
+        inputs[1].mi.dwFlags=MOUSEEVENTF_WHEEL;inputs[1].mi.mouseData=DWORD(windowsWheelDelta(amount,reverseWheel()));
+        return sendSequence(inputs,2);
+    }
+private:
+    double wheelRemainder=0;
 };
 WindowsPlatform *WindowsPlatform::active=nullptr;
 }
 void prepareNativeApplication(){SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);}
 std::unique_ptr<NativePlatform> makeNativePlatform(){return std::make_unique<WindowsPlatform>();}
-QJsonObject nativeDiagnostics(){return {{"accessibility","UI Automation"},{"trigger","double_ctrl"},{"inputDesktopDefault",unlocked()}};}
+QJsonObject nativeDiagnostics(){UINT lines=0;SystemParametersInfoW(SPI_GETWHEELSCROLLLINES,0,&lines,0);return {{"accessibility","UI Automation"},{"trigger","double_ctrl"},{"inputDesktopDefault",unlocked()},{"wheelScrollLines",int(lines)},{"reverseMouseWheelDirection",reverseWheel()}};}
 
 void openNativePermissionSettings(const QString &){}

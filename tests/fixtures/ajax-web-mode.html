@@ -9,7 +9,7 @@
 let leaks=0;
 function show(){document.querySelector('#status').textContent=`Site F/D keys: ${leaks} | Scroll: ${Math.round(scrollY)}`;}
 addEventListener('scroll',show,{passive:true});
-addEventListener('keydown',event=>{if(!event.target.matches('input,textarea')&&['f','d'].includes(event.key)&&!event.ctrlKey&&!event.altKey&&!event.metaKey){leaks++;show();}});
+addEventListener('keydown',event=>{if(!event.target.matches('input,textarea')&&['f','d'].includes(event.key.toLowerCase())&&!event.ctrlKey&&!event.altKey&&!event.metaKey){leaks++;show();}});
 show();
 document.querySelector('#more').onclick=event=>{const button=event.currentTarget;button.disabled=true;setTimeout(()=>{const group=document.createElement('div');group.role='group';group.tabIndex=-1;group.innerHTML='<article>Additional AJAX comment. Focus is now on a non-editable group.</article>';document.querySelector('#comments').prepend(group);button.remove();group.focus();},10);};
 </script>

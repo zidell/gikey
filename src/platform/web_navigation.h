@@ -94,17 +94,11 @@ inline bool chromiumWebIdentity(const QString &identity){
     return false;
 }
 inline bool supportedWebBrowser(const QJsonObject &window){
-#if defined(Q_OS_LINUX)||defined(Q_OS_MACOS)
     // Discover web views in browsers and embedded apps alike. This only
     // permits a read-only query; document ancestry, URL, editable focus,
     // geometry and hit testing must all pass before any key is captured.
     return !window["app"].toString().trimmed().isEmpty()
         &&!window["menu"].toBool()&&!window["popup"].toBool();
-#else
-    // Windows' single-key navigation adapter is not implemented yet. This
-    // does not restrict web hint discovery through UIA document nodes.
-    return false;
-#endif
 }
 inline bool webTextFocus(const QString &role,bool editable){return editable||QStringList{"entry","password text","combo box","spin button"}.contains(role);}
 inline bool webBodyFocus(const QString &role){

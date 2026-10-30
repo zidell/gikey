@@ -183,15 +183,11 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     changed=context;changed["viewport"]=rectToJson({0,0,1000,720});require(!webContextSafe(changed,client),"Browser chrome included in viewport");
     require(webPageUrl("https://example.org/")&&webPageUrl("file:///tmp/test.html"),"Web document scheme rejected");
     for(auto url:{"chrome://settings","about:preferences","devtools://devtools/","javascript:alert(1)",""})require(!webPageUrl(url),"Browser-internal or unknown page activated mode");
-#if defined(Q_OS_LINUX)||defined(Q_OS_MACOS)
     for(auto app:{"google-chrome","chromium","firefox","whooing-desktop","com.apple.Safari","org.example.embedded-webview"})
         require(supportedWebBrowser({{"app",app}}),"Web document discovery restricted by application name");
     require(!supportedWebBrowser({}),"Missing application admitted for discovery");
     require(!supportedWebBrowser({{"app","whooing-desktop"},{"popup",true}}),"Popup admitted for discovery");
     require(!supportedWebBrowser({{"app","firefox"},{"menu",true}}),"Menu admitted for discovery");
-#else
-    require(!supportedWebBrowser({{"app","chrome.exe"}}),"Unimplemented Windows web navigation enabled");
-#endif
     require(Config().webAuto,"Requested automatic web navigation default disabled");
     puts("PASS: web context, fresh focus/tab/viewport, scheme allowlist and enabled defaults");return 0;
 }catch(const std::exception &e){fprintf(stderr,"FAIL: %s\n",e.what());return 1;}}

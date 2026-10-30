@@ -5,16 +5,15 @@ Windows 10/11, Visual Studio 2022의 C++ 데스크톱 개발 도구와 Windows S
 Qt 환경이 설정된 Developer PowerShell에서:
 
 ```powershell
-$env:CMAKE_PREFIX_PATH = 'C:\Qt\6.8.3\msvc2022_64'
-.\run.ps1
-# 빌드만 하려면: .\run.ps1 -BuildOnly
-# 자동 테스트: ctest --test-dir build -C Release --output-on-failure
+.\run.ps1 -QtRoot 'C:\Qt\6.10.1\msvc2022_64' -Test
+# 이후에는 Qt 경로를 CMake 캐시에서 찾아 사용합니다.
+# 빌드와 자동 테스트만: .\run.ps1 -BuildOnly -Test
 # 진단 출력은 GUI subsystem 실행 파일이므로 파이프로 기다립니다.
 .\build\Release\gikey.exe --doctor | Out-Host
 .\build\Release\gikey.exe --fixture
 ```
 
-배포용 개발 폴더는 `windeployqt --release path\to\gikey.exe`로 Qt DLL·플러그인을 함께 준비합니다. `run.ps1`은 이 작업을 수행하고 빌드·검증이 성공한 뒤 기존 앱을 정상 종료합니다. `%LOCALAPPDATA%\gikey\local-run`의 고정 실행 폴더를 갱신하고 재실행하므로 다음 빌드가 실행 중인 EXE를 덮어쓰지 않습니다. GitHub Actions는 사용하지 않습니다. 파일을 분리하지 말고 폴더 전체로 옮기세요. 정식 설치 프로그램이나 코드 서명은 아직 포함하지 않습니다.
+배포용 개발 폴더는 `windeployqt --release path\to\gikey.exe`로 Qt DLL·플러그인을 함께 준비합니다. `run.ps1`은 이 작업을 수행하고 빌드·검증이 성공한 뒤 기존 앱을 정상 종료합니다. `-Test`를 지정하면 자동 테스트도 통과해야 교체합니다. `%LOCALAPPDATA%\gikey\local-run`의 고정 실행 폴더를 갱신하고 트레이 앱을 별도 프로세스로 시작한 뒤 명령을 반환하므로 다음 빌드가 실행 중인 EXE를 덮어쓰지 않습니다. 임시 배포 폴더는 시작 직후 정리합니다. GitHub Actions는 사용하지 않습니다. 파일을 분리하지 말고 폴더 전체로 옮기세요. 정식 설치 프로그램이나 코드 서명은 아직 포함하지 않습니다.
 
 ## 권한과 한계
 
@@ -25,6 +24,12 @@ UI Automation을 MTA 작업 프로세스에서 조회하고, 캐시 요청으로
 ## 설정과 자동 실행
 
 트리거는 **같은 쪽 Ctrl 두 번 탭**, 스크롤은 영역 선택 후 **D 위 / F 아래**입니다. 트레이 **설정…**에서 기존 config.toml 항목을 편집합니다. 패키지 기본 설정은 필요 시 사용자 설정 폴더로 복사하며, 실제 사용 파일은 설정 창에 표시합니다. `--config`로 다른 파일을 지정할 수도 있습니다.
+
+한글·일본어 입력기의 모드 상태를 누르고 있는 키로 세지 않습니다. Windows 설정의 자연 스크롤(`ReverseMouseWheelDirection`)은 읽기만 하고, Gikey가 보내는 휠 방향을 보정합니다. 따라서 마우스 사용 설정을 바꾸지 않고 D=위/F=아래를 유지합니다.
+
+웹 본문에서는 기본으로 F/D/X/Q/W/E/T/R 자동 탐색을 지원합니다. UIA의 현재 포커스가 http/https/file 문서 안에 있고, 편집 가능한 텍스트 영역이 아니며, 실제 본문 휠 위치가 확인될 때만 입력을 가로챕니다. 주소창·입력칸·contenteditable·브라우저 내부 페이지는 일반 입력을 유지합니다. 뒤로 가기는 Alt+Left 리매핑과 충돌하지 않도록 Windows의 Browser Back 키를 보냅니다. 네이티브 클릭과 웹 명령 모두 실제 SendInput을 사용합니다.
+
+UIA hit test가 특정 버튼 대신 문서 전체만 반환하면 그 웹 버튼은 후보에서 제외합니다. 이 경우 글자를 입력하기 전 Backspace로 좌표 선택을 사용할 수 있습니다. CSS 가림 정보나 모든 커스텀 위젯을 UIA가 완전하게 공개한다는 의미는 아닙니다.
 
 **로그인 시 자동 실행**은 현재 사용자 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`의 `Gikey` 값에 실행 파일과 config 경로를 등록합니다. 체크 해제 시 해당 값만 삭제합니다. 다른 사용자·시스템 서비스·관리자 레지스트리는 바꾸지 않습니다. 앱을 옮긴 뒤에는 다시 등록하세요. 다음 로그인 실행 여부와 Windows 시작 앱 설정에서의 비활성화는 실기 확인이 필요합니다.
 
@@ -40,3 +45,5 @@ UI Automation을 MTA 작업 프로세스에서 조회하고, 캐시 요청으로
 8. 설정 GUI 저장·반영·실패 처리, 자동 실행 체크와 다음 로그인 실행.
 
 물리 픽셀과 Qt 논리 좌표를 모니터별로 변환합니다. 여러 배율의 모니터를 가로지르는 요소는 가장 크게 보이는 모니터 조각으로 제한합니다. 한 사각형에 전역 배율 하나를 적용하지 않습니다. 긴 UIA 호출은 작업 프로세스 시간 제한으로 중단하지만 입력 훅 자체는 OS timeout·보안 경계에 영향을 받으므로 최종 실기 검증이 필요합니다.
+
+2026-10-30의 빌드·앱별 실제 화면 검증과 미검증 조건은 [Windows 검증 기록](windows-validation.md)을 참고하세요.

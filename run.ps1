@@ -1,15 +1,18 @@
 param(
     [switch]$BuildOnly,
+    [switch]$Test,
+    [string]$QtRoot,
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$AppArgs
 )
 $ErrorActionPreference = 'Stop'
 $projectDir = $PSScriptRoot
 $buildDir = Join-Path $projectDir 'build'
-cmake -S $projectDir -B $buildDir -DBUILD_TESTING=ON
+$configureArgs = @('-S', $projectDir, '-B', $buildDir, '-DBUILD_TESTING=ON')
+if ($QtRoot) { $configureArgs += "-DCMAKE_PREFIX_PATH=$QtRoot" }
+cmake @configureArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 cmake --build $buildDir --config Release --parallel 2
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-if ($BuildOnly) { exit 0 }
 $qtCache = Get-Content (Join-Path $buildDir 'CMakeCache.txt') -Raw
 $qtMatch = [regex]::Match($qtCache, '(?m)^Qt6_DIR:PATH=(.+)$')
 if ($qtMatch.Success) {
@@ -18,6 +21,11 @@ if ($qtMatch.Success) {
     $qtBin = Join-Path $qtRoot 'bin'
     if (Test-Path $qtBin) { $env:PATH = $qtBin + [IO.Path]::PathSeparator + $env:PATH }
 }
+if ($Test) {
+    ctest --test-dir $buildDir -C Release --output-on-failure
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+if ($BuildOnly) { exit 0 }
 $exe = Join-Path $buildDir 'Release\gikey.exe'
 if (-not (Test-Path $exe)) { $exe = Join-Path $buildDir 'gikey.exe' }
 $inspect = @('--doctor','--check-config','--probe','--fixture','--demo','--render-demo','--render-settings','--help','-h','--quit-running')
@@ -42,8 +50,18 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Could not stop the existing Gikey safely.' }
     New-Item -ItemType Directory -Force $runtime | Out-Null
     Copy-Item (Join-Path $staging '*') -Destination $runtime -Recurse -Force
-    & (Join-Path $runtime 'gikey.exe') --replace --config (Join-Path $projectDir 'config.toml') @AppArgs | Out-Host
-    exit $LASTEXITCODE
+    # Windows command-line quoting; keep paths with spaces and literal quotes.
+    $quoteArg = { param([string]$value)
+        '"' + [regex]::Replace([regex]::Replace($value, '(\\*)"', '$1$1\"'), '(\\+)$', '$1$1') + '"'
+    }
+    $launchArgs = @('--replace', '--config', (Join-Path $projectDir 'config.toml')) + @($AppArgs | Where-Object { $null -ne $_ })
+    $commandLine = ($launchArgs | ForEach-Object { & $quoteArg $_ }) -join ' '
+    $started = Start-Process -FilePath (Join-Path $runtime 'gikey.exe') -ArgumentList $commandLine -WindowStyle Hidden -PassThru
+    if ($started.WaitForExit(1000)) { throw "Gikey exited during startup (code $($started.ExitCode))." }
+    Write-Host "Gikey running: PID $($started.Id) · $runtime"
 } finally {
-    Remove-Item $staging -Recurse -Force -ErrorAction SilentlyContinue
+    $resolvedStaging = [IO.Path]::GetFullPath($staging)
+    $stagingRoot = [IO.Path]::GetFullPath((Join-Path $localRoot 'staging')) + [IO.Path]::DirectorySeparatorChar
+    if (-not $resolvedStaging.StartsWith($stagingRoot, [StringComparison]::OrdinalIgnoreCase)) { throw 'Staging cleanup path is outside the deployment staging directory.' }
+    Remove-Item -LiteralPath $resolvedStaging -Recurse -Force -ErrorAction SilentlyContinue
 }

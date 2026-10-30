@@ -1,0 +1,26 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Gikey Windows editor regression</title>
+<style>
+body { font: 20px sans-serif; margin: 40px; }
+label { display: block; margin: 24px 0; }
+input, textarea, [contenteditable] { font: inherit; border: 2px solid #777; padding: 12px; width: 450px; }
+#status { position: fixed; right: 40px; top: 20px; background: #ffd; padding: 12px; }
+main { min-height: 5000px; }
+</style>
+<p id="status" role="status">Uncaptured body commands: 0 | Scroll: 0</p>
+<h1>Windows editor regression</h1>
+<label>Input <input aria-label="Single line input"></label>
+<label>Textarea <textarea aria-label="Multiline input" rows="2"></textarea></label>
+<label>Contenteditable <div contenteditable="true" aria-label="Contenteditable input"></div></label>
+<p>Click here to focus the document body before testing F/D.</p>
+<main>Only this local page receives test text. Nothing is submitted.</main>
+<script>
+let leaked = 0;
+function update() { document.querySelector('#status').textContent = `Uncaptured body commands: ${leaked} | Scroll: ${Math.round(scrollY)}`; }
+addEventListener('keydown', event => {
+  if (!event.target.closest('input,textarea,[contenteditable]') && !event.ctrlKey && !event.altKey && !event.metaKey && /^[fdqxwetr]$/i.test(event.key)) ++leaked;
+  update();
+});
+addEventListener('scroll', update, {passive:true});
+</script>
