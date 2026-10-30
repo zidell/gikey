@@ -28,6 +28,8 @@ Linux 기본 실행은 빌드 후 사용자 systemd 서비스에서 트레이 �
 
 필요한 의존성을 자동으로 시스템에 설치하지 않습니다. Linux는 CMake·컴파일러·Qt 6·KWin SDK·AT-SPI/GObject·LayerShellQt·KDecoration3 개발 패키지가 필요합니다. Windows·macOS 빌드는 KWin·AT-SPI 패키지에 의존하지 않습니다. 실행에 Python은 필요하지 않습니다.
 
+Linux 빌드는 앱 전용 AT-SPI 라이브러리를 함께 만듭니다. Python 3·ninja·patch·patchelf 및 D-Bus·GLib/GIO·libxml2·X11/XTest/XInput/XRes 개발 헤더가 추가로 필요합니다. 소스와 빌드 도구는 `vendor/atspi-runtime`에 포함되어 네트워크 없이 빌드하며, 시스템 라이브러리·서비스·권한 설정은 변경하지 않습니다. 실행 파일을 옮길 때는 빌드 폴더의 `atspi/`도 함께 보존해야 합니다.
+
 ## 조작
 
 1. 설정한 트리거(같은 쪽 Ctrl/Cmd 두 번 탭 또는 Ctrl+Shift를 함께 눌렀다 떼기)로 현재 창에 힌트를 표시합니다.

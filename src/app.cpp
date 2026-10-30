@@ -37,7 +37,10 @@ App::App(const Config &config,const QString &file):cfg(config),configPath(file){
         logEvent("worker.stopped",{{"exit_code",exitCode},{"crashed",status==QProcess::CrashExit},{"request_id",currentRequestId},{"busy",busy}});
         workerDeadline.stop();workerReady=false;buffer.clear();if(closing)return;
         if(busy)cancel("접근성 프로세스가 종료되었습니다");
-        QTimer::singleShot(100,this,[this]{if(!closing)startWorker();});
+        workerCrashStreak=std::min(workerCrashStreak+1,7);
+        auto retryMs=std::min(60000,1000*(1<<(workerCrashStreak-1)));
+        logEvent("worker.recovery_delayed",{{"retry_ms",retryMs}},"warning");
+        QTimer::singleShot(retryMs,this,[this]{if(!closing)startWorker();});
     });
     connect(&worker,&QProcess::errorOccurred,this,[this](QProcess::ProcessError e){if(e==QProcess::FailedToStart){report("접근성 프로세스 시작 실패");qApp->quit();}});
     timeout.setSingleShot(true);connect(&timeout,&QTimer::timeout,this,[this]{logEvent("query.timeout",{{"request_id",currentRequestId},{"timeout_ms",cfg.timeoutMs}},"error");cancel("접근성 조회 시간 초과");});
@@ -64,7 +67,7 @@ App::~App(){
     browserWorker.blockSignals(true);browserWorker.kill();browserWorker.waitForFinished(1000);worker.blockSignals(true);worker.kill();worker.waitForFinished(1000);webNavigator.reset();backend.reset();
 }
 void App::report(const QString &s){logEvent("app.status",{{"message",s}});auto b=s.toUtf8();fprintf(stdout,"%s\n",b.constData());fflush(stdout);if(statusAction)statusAction->setText(s);tray.setToolTip("Gikey · "+s);}
-void App::startWorker(){if(!backend)return;if(worker.state()!=QProcess::NotRunning)return;buffer.clear();workerReady=false;worker.setProgram(QCoreApplication::applicationFilePath());worker.setArguments({"--worker"});logEvent("worker.starting");worker.start();}
+void App::startWorker(){if(!backend)return;if(worker.state()!=QProcess::NotRunning)return;buffer.clear();workerReady=false;worker.setProgram(QCoreApplication::applicationFilePath());worker.setArguments({"--worker"});logEvent("worker.starting");workerDeadline.start(std::max(1000,cfg.timeoutMs));worker.start();}
 void App::cancel(const QString &reason){
     coordinateGrid.clear();
     logEvent("mode.cancel",{{"reason",reason},{"request_id",currentRequestId},{"busy",busy},{"targets",targets.size()},{"scroll_mode",selected.has_value()}},reason.isEmpty()?"debug":"warning");
@@ -97,7 +100,7 @@ void App::request(const std::optional<Target> &target){
 }
 void App::receive(){
     buffer+=worker.readAllStandardOutput();
-    while(buffer.contains('\n')){auto n=buffer.indexOf('\n');auto data=QJsonDocument::fromJson(buffer.left(n)).object();buffer.remove(0,n+1);workerDeadline.stop();workerReady=true;receiveData(data);}
+    while(buffer.contains('\n')){auto n=buffer.indexOf('\n');auto data=QJsonDocument::fromJson(buffer.left(n)).object();buffer.remove(0,n+1);workerDeadline.stop();workerReady=true;if(!data["ready"].toBool())workerCrashStreak=0;receiveData(data);}
 }
 void App::sendBrowser(const QJsonObject &data){
     browserRequestId=data["request_id"].toString();

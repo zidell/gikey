@@ -50,6 +50,7 @@ class App:public QObject {
     void showNotice(const QString &message);
     std::optional<Target> selected,wanted;
     bool busy=false,workerReady=false,closing=false;
+    int workerCrashStreak=0;
     int scrollDirection=0;
     QElapsedTimer started;
     void startWorker();

@@ -9,9 +9,10 @@
 struct Backend::Private {};
 static QJsonObject context;
 static int actions=0;
+static bool terminal=false;
 Backend::Backend(const Config &,bool):d(std::make_unique<Private>()){}
 Backend::~Backend()=default;
-QJsonObject Backend::snapshot(){return {{"app","fixture"},{"pid",1},{"id","fixture"},{"clientBox",QJsonArray{0,0,800,600}}};}
+QJsonObject Backend::snapshot(){return {{"app",terminal?"org.gikey.ghostty":"fixture"},{"pid",1},{"id","fixture"},{"box",QJsonArray{0,0,800,600}},{"clientBox",QJsonArray{0,0,800,600}}};}
 void Backend::setWebContext(const QJsonObject &window,const QJsonObject &c){context=window.isEmpty()?QJsonObject{}:c;}
 bool Backend::webAction(const QString &,int,bool,bool discard,const QJsonObject &){if(!discard)++actions;return true;}
 static void check(bool b,const char *s){if(!b)throw std::runtime_error(s);}
@@ -19,6 +20,7 @@ template<class F> static void until(F done,int timeout=3000){QElapsedTimer t;t.s
 struct WebNavigatorWorkerTest {
     static void run(){
         Config cfg;cfg.timeoutMs=1000;Backend backend(cfg);WebNavigator nav(backend,cfg,[]{return false;});nav.timer.stop();
+        terminal=true;nav.poll();check(nav.worker.state()==QProcess::NotRunning,"native terminal started a browser query worker");terminal=false;
         nav.worker.setProgram(QCoreApplication::applicationFilePath());nav.worker.setArguments({"--worker"});nav.elapsed.start();nav.worker.start();
         until([&]{return nav.ready;});auto pid=nav.worker.processId();
         nav.send(false);nav.pendingKey="d";

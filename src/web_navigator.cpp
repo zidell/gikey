@@ -2,6 +2,7 @@
 #include "web_navigator.h"
 #include "platform/native.h"
 #include "platform/web_navigation.h"
+#include "platform/terminal_targets.h"
 #include "logging.h"
 #include <QApplication>
 #include <algorithm>
@@ -30,7 +31,10 @@ void WebNavigator::poll(){
         }
         if(hintsActive()||QApplication::activeModalWidget()){disarm();return;}
         auto w=backend.snapshot();
-        if(!supportedWebBrowser(w)){disarm();return;}
+        // A native terminal viewport has its own validated hint/scroll path.
+        // Do not walk its accessibility tree five times a second looking for
+        // a browser document while the app is otherwise idle.
+        if(!supportedWebBrowser(w)||terminalViewport(w)){disarm();return;}
         if(!ready){
             if(worker.state()==QProcess::NotRunning){
                 if(retryClock.isValid()&&retryClock.elapsed()<retryDelayMs)return;

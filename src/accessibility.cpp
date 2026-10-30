@@ -21,6 +21,7 @@
 // Qt's 'signals' macro conflicts with GLib's GDBusSignalInfo declarations.
 #undef signals
 #include <atspi/atspi.h>
+extern "C" int gtools_atspi_runtime_revision(void);
 
 
 
@@ -284,7 +285,10 @@ struct Accessibility::Private {
         webDocument=document;webViewport=viewport;webTransform=transform;return result;
     }
     QJsonObject collect(const QJsonObject &window,bool pageOnly=false,bool chromeOnly=false){
-        if(pageOnly)root=webDocument;else prepare(window);errorCode="accessibility_query_failed";if(!chromeOnly){nodes.clear();transforms.clear();if(!pageOnly)nodeCoordinates.clear();customActions.clear();layoutNodes.clear();bridgeNodes.clear();targetDocuments.clear();}QVector<Target> targets,bars;QHash<QString,Target> containers,scrolls;QSet<QString> evidence;
+        // Each worker validates only its latest collection. Retaining controls
+        // from older browser windows keeps their entire accessible trees alive.
+        nodes.clear();transforms.clear();if(!pageOnly)nodeCoordinates.clear();customActions.clear();layoutNodes.clear();bridgeNodes.clear();targetDocuments.clear();
+        if(pageOnly)root=webDocument;else prepare(window);errorCode="accessibility_query_failed";QVector<Target> targets,bars;QHash<QString,Target> containers,scrolls;QSet<QString> evidence;
         const QSet<QString> clicks={"push button","push button menu","button","toggle button","check box","radio button","entry","password text","link","combo box","menu item","check menu item","radio menu item","page tab","spin button"};
         const QSet<QString> scrollRoles={"scroll pane","document web","document frame","document text","viewport"};
         QHash<QString,QVector<Ref<AtspiAccessible>>> branches;bool batched=false;
@@ -511,6 +515,7 @@ struct Accessibility::Private {
     }
 };
 Accessibility::Accessibility():d(std::make_unique<Private>()){
+    require(gtools_atspi_runtime_revision()==1,"접근성 런타임 버전이 일치하지 않습니다");
     require(atspi_init()==0,"AT-SPI 초기화 실패");atspi_set_timeout(120,180);d->desktop=owned(atspi_get_desktop(0));require(bool(d->desktop),"AT-SPI 데스크톱이 없습니다");
     // Reuse roles only within a query. Toolkit dynamic state, names and
     // geometry stay fresh; this avoids Qt/GLib global-cache interactions.
