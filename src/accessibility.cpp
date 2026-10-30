@@ -85,12 +85,24 @@ struct Accessibility::Private {
     int budget=1000,visited=0;
     qint64 metadataNs=0,geometryNs=0,actionNs=0;
     QJsonObject profile(){QJsonObject roles;for(auto &role:roleCache)roles[role]=roles[role].toInt()+1;return {{"visited",visited},{"roles",roles},{"metadata_ms",metadataNs/1000000},{"geometry_ms",geometryNs/1000000},{"actions_ms",actionNs/1000000},{"elapsed_ms",timer.elapsed()}};}
+    QJsonObject preparedWindow;
     QJsonObject diagnostics;QString errorCode="accessibility_query_failed";
     void check(){if(timer.elapsed()>=budget){errorCode="accessibility_query_timeout";throw std::runtime_error("접근성 조회 시간 제한에 도달했습니다");}if(visited>=5000){errorCode="accessibility_tree_limit";throw std::runtime_error("접근성 트리 조회 제한에 도달했습니다");}}
     void prepare(const QJsonObject &window){
         // GTK4 on Wayland cannot supply global widget origins. Window-relative
         // coordinates retain each tab/button's actual position within the client.
         coordinates=window["app"].toString().contains("ghostty",Qt::CaseInsensitive)?ATSPI_COORD_TYPE_WINDOW:ATSPI_COORD_TYPE_SCREEN;
+        // A compositor window ID is stable across focus/scroll checks. Reuse
+        // the already identified root only after re-reading its live metadata.
+        // This avoids a desktop/application sweep for every held-scroll frame.
+        if(root&&!window["menu"].toBool()&&!preparedWindow["menu"].toBool()
+           &&!window["id"].toString().isEmpty()&&preparedWindow["id"]==window["id"]&&preparedWindow["pid"]==window["pid"]){
+            try{atspi_accessible_clear_cache_single(root.get());auto s=owned(atspi_accessible_get_state_set(root.get()));
+                if(!state(s.get(),ATSPI_STATE_DEFUNCT)&&state(s.get(),ATSPI_STATE_SHOWING)&&!window["title"].toString().isEmpty()&&nodeName(root.get())==window["title"].toString()){
+                    auto c=owned(atspi_accessible_get_component_iface(root.get()));if(c){offset=accessibleWindowOffset(nodeBounds(c.get()),window);preparedWindow=window;return;}
+                }
+            }catch(const std::exception &){check();}
+        }
         QVector<Ref<AtspiAccessible>> roots,windowCandidates;QVector<AccessibleWindowEvidence> windowEvidence;int matchedApps=0;QJsonArray applications;
         atspi_accessible_clear_cache_single(desktop.get());
         for(int i=0,n=childCount(desktop.get());i<n;++i){check();auto app=child(desktop.get(),i);if(!app)continue;
@@ -150,7 +162,7 @@ struct Accessibility::Private {
         // Match KWin's measured buffer rectangle instead of inferring margins
         // from the accessibility tree or stretching the root to client size.
         offset=accessibleWindowOffset(r,window);
-        diagnostics["coordinate_offset"]=QJsonArray{offset.x(),offset.y()};
+        diagnostics["coordinate_offset"]=QJsonArray{offset.x(),offset.y()};preparedWindow=window;
 
     }
     struct DocumentViewport {QRectF box;QTransform transform;AtspiCoordType type=ATSPI_COORD_TYPE_SCREEN;};

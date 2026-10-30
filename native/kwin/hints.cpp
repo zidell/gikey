@@ -214,8 +214,8 @@ public:
         auto t=new QTimer(this);connect(t,&QTimer::timeout,this,[this]{
             if(mode&&(!live()||expected!=identity()))cancel(live()?"window-changed":"lease");
             if(webMotion.code()&&(!live()||mode||webExpected!=identity()||(webRepeat.code&&(webHoldExpected!=webExpected||!input()->keyboard()->pressedKeys().contains(webRepeat.code)))))clearWeb();
-            if(webMotion.code()&&(webRepeat.code?webRepeat.due(clock.elapsed()):clock.elapsed()>=motionCheck)&&!webActionInFlight&&pendingCommand.key.isEmpty()&&webLease.isValid()&&webLease.elapsed()<600&&webExpected==identity()){
-                pendingCommand.begin(letter(webMotion.code()),true,false);webLease.restart();webRepeat.repeated(clock.elapsed(),180);motionCheck=clock.elapsed()+180;event("web-key",pendingCommand.key);
+            if(webMotion.code()&&(webRepeat.code?webRepeat.due(clock.elapsed()):clock.elapsed()>=motionCheck&&clock.elapsed()>=smoothUntil-ScrollValidation::renewMs)&&!webActionInFlight&&pendingCommand.key.isEmpty()&&webLease.isValid()&&webLease.elapsed()<600&&webExpected==identity()){
+                pendingCommand.begin(letter(webMotion.code()),true,false);webLease.restart();webRepeat.repeated(clock.elapsed(),ScrollValidation::renewMs);motionCheck=clock.elapsed()+ScrollValidation::renewMs;event("web-key",pendingCommand.key);
             }
             smoothScroll();
             if(mode==3&&scrollRepeat.due(clock.elapsed())){scrollRepeat.repeated(clock.elapsed());event("key",letter(scrollRepeat.code));}
@@ -333,6 +333,7 @@ public Q_SLOTS:
         auto w=QJsonDocument::fromJson(observation.toUtf8()).object();w.remove("title");
         auto value=QJsonDocument::fromJson(context.toUtf8()).object();
         if(mode||!pendingCommand.key.isEmpty())return false;
+        if(value["refresh_failed"].toBool())return true; // Original lease still expires.
         if(value["suspend"].toBool()){pauseWeb();return true;}
         if(value.contains("stop_hold")){
             bool stop=value["stop_hold"].toBool();bool plain=true;for(auto key:input()->keyboard()->pressedKeys())if(!swallowed.contains(key))plain=false;
@@ -341,6 +342,7 @@ public Q_SLOTS:
         }
         if(!live()||QString::fromUtf8(QJsonDocument(w).toJson(QJsonDocument::Compact))!=identity()||!supportedWebBrowser(w)||!webContextSafe(value,QRectF(currentWindow()->clientGeometry()))){clearWeb();return false;}
         if(webMotion.code()&&(webContext["focus"]!=value["focus"]||webContext["document"]!=value["document"]||webContext["viewport"]!=value["viewport"]||webContext["scrollPoint"]!=value["scrollPoint"])){webRepeat.reset();webMotion.reset();smoothUntil=0;}
+        if(webMotion.code()&&smoothUntil>0)smoothUntil=clock.elapsed()+ScrollValidation::leaseMs;
         webExpected=identity();webContext=value;webActionInFlight=false;webLease.restart();
         if(!queuedWebKeys.isEmpty()){
             injecting=true;flushQueuedText(false);injecting=false;
@@ -375,8 +377,8 @@ public Q_SLOTS:
         auto time=clock.elapsed();
         if(!originals.isEmpty())firstScrollFrame=true;
         if(!smoothUntil||time>=smoothUntil){webMotion.resume(time);}
-        smoothPoint=scrollPoint;smoothSteps=steps;smoothUntil=time+250;
-        webRepeat.repeated(time,180);motionCheck=time+180;
+        smoothPoint=scrollPoint;smoothSteps=steps;smoothUntil=time+ScrollValidation::leaseMs;
+        webRepeat.repeated(time,ScrollValidation::renewMs);motionCheck=time+ScrollValidation::renewMs;
         flushQueuedText(false);injecting=false;return true;
     }
     bool Act(double x,double y,int wheel,bool newTab){

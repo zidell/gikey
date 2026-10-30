@@ -19,6 +19,7 @@ void WebInputSession::reconcile(qint64 now,unsigned current){
     for(auto code:QSet<unsigned>(pressed))if(code!=current&&!owned.contains(code)&&!keyIsDown(code)){pressed.remove(code);letters.remove(code);}
 }
 void WebInputSession::setContext(const QJsonObject &w,const QJsonObject &value,qint64 now,bool hints){
+    if(value["refresh_failed"].toBool())return; // Do not renew stale input authority.
     if(value["suspend"].toBool()){suspend();return;}
     if(value.contains("stop_hold")){
         if(value["replay_text"].toBool()&&plain())flush(true);
@@ -27,6 +28,7 @@ void WebInputSession::setContext(const QJsonObject &w,const QJsonObject &value,q
     if(!pending.key.isEmpty())return;
     if(!cfg.webAuto||hints||!sameWindow(w,window())||!supportedWebBrowser(w)||!webContextSafe(value,rectFromJson(w["clientBox"]))){cancel();return;}
     if(motion.code()&&(motionContext["focus"]!=value["focus"]||motionContext["document"]!=value["document"]||motionContext["viewport"]!=value["viewport"]||motionContext["scrollPoint"]!=value["scrollPoint"])){held.reset();motion.reset();motionUntil=0;pixelRemainder=0;}
+    if(motion.code()&&motionUntil>0)motionUntil=now+ScrollValidation::leaseMs;
     expected=w;context=value;lease=now;transitioning=false;
     flush(false);
     if(!queued.isEmpty()){
@@ -60,7 +62,8 @@ bool WebInputSession::key(const NativeKey &e,qint64 now,bool enabled,bool hints)
 void WebInputSession::tick(qint64 now,bool enabled,bool hints){
     reconcile(now);
     if(!enabled||hints||(!expected.isEmpty()&&!sameWindow(expected,window()))||(!pending.key.isEmpty()&&now-pendingAt>1000)){cancel();return;}
-    if(!fresh(now)||!plain()){motion.reset();motionUntil=0;pixelRemainder=0;}
+    if(!plain()){motion.reset();motionUntil=0;pixelRemainder=0;}
+    else if(!fresh(now)){motionUntil=0;pixelRemainder=0;}
     if(motionUntil>now){
         // The shared policy emits wheel units; macOS delivers pixel events.
         // Retain fractional pixels so a tap totals exactly steps * 48 pixels.
@@ -69,8 +72,8 @@ void WebInputSession::tick(qint64 now,bool enabled,bool hints){
         if(pixels){auto p=motionContext["scrollPoint"].toArray();
             if(!scroll({p[0].toDouble(),p[1].toDouble()},pixels,expected,true)){cancel();return;}}
     }
-    if(motion.code()&&(held.code?held.due(now):now>=motionCheck)&&pending.key.isEmpty()&&!transitioning&&fresh(now)&&plain()){
-        held.repeated(now,180);motionCheck=now+180;begin(letters.value(motion.code()),now,false);
+    if(motion.code()&&(held.code?held.due(now):now>=motionCheck&&now>=motionUntil-ScrollValidation::renewMs)&&pending.key.isEmpty()&&!transitioning&&fresh(now)&&plain()){
+        held.repeated(now,ScrollValidation::renewMs);motionCheck=now+ScrollValidation::renewMs;begin(letters.value(motion.code()),now,false);
     }
 }
 bool WebInputSession::execute(const QString &k,int steps,bool text,bool discard,const QJsonObject &v,qint64 now){
@@ -84,8 +87,8 @@ bool WebInputSession::execute(const QString &k,int steps,bool text,bool discard,
     if(a==WebKeyAction::Up||a==WebKeyAction::Down){
         if(steps>0&&steps<=20){
             if(motionUntil<=now){motion.resume(now);pixelRemainder=0;}
-            motionContext=v;motionSteps=steps;motionUntil=now+250;
-            held.repeated(now,180);motionCheck=now+180;ok=true;
+            motionContext=v;motionSteps=steps;motionUntil=now+ScrollValidation::leaseMs;
+            held.repeated(now,ScrollValidation::renewMs);motionCheck=now+ScrollValidation::renewMs;ok=true;
         }
     }else ok=shortcut(macWebShortcut(a),expected);
     if(ok)flush(false);else cancel();

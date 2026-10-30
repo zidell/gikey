@@ -87,5 +87,40 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
         }
         require(std::abs(positive-12*5*48)<=1&&std::abs(negative-12*5*48)<=1,"Alternating rapid taps lost or duplicated configured distance");
     }
+    // Accessibility latency is longer than the old 250ms motion lease. Every
+    // validated frame must remain continuous while replies arrive at 240/400ms.
+    for(int delay:{240,400}){
+        WebInputSession heldSession(cfg);qint64 time=10000,lastFrame=-1;int maxGap=0,frames=0;
+        struct Reply{QString key;qint64 due;};QVector<Reply> replies;
+        heldSession.window=[&]{return w;};heldSession.emitKey=[&](QString k){replies.append({k,time+delay});};
+        heldSession.scroll=[&](const QPointF &,int amount,const QJsonObject &,bool){
+            require(amount>0,"Held scroll changed direction");if(lastFrame>=0)maxGap=std::max(maxGap,int(time-lastFrame));lastFrame=time;++frames;return true;
+        };
+        heldSession.setContext(w,body,time);NativeKey f;f.code=3;f.letter="f";f.down=true;
+        require(heldSession.key(f,time,true,false),"Latency test did not capture physical hold");
+        for(;time<=13000;time+=8){
+            if(!replies.isEmpty()&&replies.first().due<=time){auto r=replies.takeFirst();
+                require(heldSession.execute(r.key,5,false,false,body,time),"Delayed held refresh failed");heldSession.setContext(w,body,time);
+            }
+            heldSession.tick(time,true,false);
+        }
+        require(frames>250&&maxGap<=8,"Accessibility round trip introduced gaps in held scrolling");
+        f.down=false;f.up=true;heldSession.key(f,time,true,false);auto stopped=frames;
+        heldSession.tick(time+8,true,false);require(frames==stopped,"Delayed refresh kept motion after release");
+    }
+    // Refresh failure does not extend authority or erase the physical hold.
+    {
+        WebInputSession heldSession(cfg);int frames=0;QString command;
+        heldSession.window=[&]{return w;};heldSession.emitKey=[&](QString k){command=k;};
+        heldSession.scroll=[&](const QPointF &,int,const QJsonObject &,bool){++frames;return true;};
+        heldSession.setContext(w,body,20000);NativeKey f;f.code=3;f.letter="f";f.down=true;heldSession.key(f,20000,true,false);
+        require(heldSession.execute("f",5,false,false,body,20008),"Lease test initial approval failed");heldSession.setContext(w,body,20008);
+        for(int t=20016;t<=20704;t+=8){if(t%80==0)heldSession.setContext({},{{"refresh_failed",true}},t);heldSession.tick(t,true,false);}
+        auto stopped=frames;heldSession.tick(20712,true,false);require(frames==stopped,"Refresh failure renewed expired motion");
+        heldSession.setContext(w,body,20720);
+        require(heldSession.execute(command,5,false,false,body,20728),"Fresh validation lost held intent after expiry");heldSession.setContext(w,body,20728);heldSession.tick(20736,true,false);
+        require(frames>stopped,"Held scroll failed to resume after renewed evidence");
+        heldSession.cancel();stopped=frames;heldSession.tick(20744,true,false);require(frames==stopped,"Cancellation retained held motion");
+    }
     puts("PASS: Mac web ownership, tap/hold/reversal/release, editor replay, queues, modifiers, leases, hints and window boundaries");return 0;
 }catch(const std::exception &e){fprintf(stderr,"FAIL: %s\n",e.what());return 1;}}

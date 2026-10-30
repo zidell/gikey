@@ -47,7 +47,7 @@ void WebNavigator::poll(){
 }
 void WebNavigator::key(const QString &key){
     if(!cfg.webAuto||webKeyAction(key,cfg.webUp,cfg.webDown,cfg.webClose,cfg.webBack,cfg.webPrevTab,cfg.webNextTab,cfg.webReopen,cfg.webReload)==WebKeyAction::None)return;
-    pendingKey=key;
+    pendingKey=key;pendingElapsed.restart();validationRetries=0;
     if(!ready||hintsActive()||QApplication::activeModalWidget()){backend.webAction(key,cfg.steps,false,true);pendingKey.clear();disarm();return;}
     if(!waiting)send(true);
 }
@@ -74,6 +74,9 @@ void WebNavigator::receive(){
         try{
             if(verifying){
                 bool fresh=elapsed.elapsed()<=500&&!hintsActive()&&!QApplication::activeModalWidget()&&sameWindow(requestWindow,backend.snapshot());
+                // A short accessibility timeout must not discard the physical
+                // hold. Retry the owned command within its original deadline.
+                if(fresh&&transientWebContext(result)&&pendingElapsed.isValid()&&pendingElapsed.elapsed()<750&&validationRetries++<2){send(true);continue;}
                 auto decision=webDisposition(armedContext,result,rectFromJson(requestWindow["clientBox"]),fresh);
                 bool safe=decision==WebDisposition::Execute,text=decision==WebDisposition::ReplayText;
                 auto actionKey=pendingKey;bool delivered=backend.webAction(pendingKey,cfg.steps,text,decision==WebDisposition::Drop,result);
@@ -87,10 +90,9 @@ void WebNavigator::receive(){
             }else if(!pendingKey.isEmpty())send(true);
             else if(elapsed.elapsed()<=500&&!hintsActive()&&!QApplication::activeModalWidget()&&sameWindow(requestWindow,backend.snapshot())&&webContextSafe(result,rectFromJson(requestWindow["clientBox"]))){armedWindow=requestWindow;armedContext=result;backend.setWebContext(armedWindow,armedContext);}
             else if(elapsed.elapsed()<=500&&!hintsActive()&&!QApplication::activeModalWidget()&&sameWindow(armedWindow,requestWindow)&&sameWindow(requestWindow,backend.snapshot())&&armedContext["safe"].toBool()&&transientWebContext(result)){
-                // AJAX can replace the focused node between polls. Stop motion
-                // without turning the next owned command into a site hotkey.
-                // Native adapters keep their original lease expiry unchanged.
-                backend.setWebContext({},{{"suspend",true}});
+                // Missing evidence does not erase a held key. Keep only the
+                // existing bounded motion/capture lease; no failure renews it.
+                backend.setWebContext({},{{"refresh_failed",true}});
             }
             else disarm(true,elapsed.elapsed()<=500&&sameWindow(requestWindow,backend.snapshot())&&result["textInput"].toBool());
         }catch(const std::exception &e){logEvent("web.reply_failed",{{"error",QString::fromUtf8(e.what())}},"debug");failed();}

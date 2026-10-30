@@ -13,7 +13,8 @@ class WebNavigator:public QObject {
     QProcess worker;
     QTimer timer;
     QElapsedTimer elapsed;
-    QElapsedTimer retryClock;
+    QElapsedTimer retryClock,pendingElapsed;
+    int validationRetries=0;
     int retryDelayMs=0,restartFailures=0;
     QByteArray buffer;
     QJsonObject requestWindow,armedWindow,armedContext;

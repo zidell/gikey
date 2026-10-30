@@ -35,14 +35,28 @@ struct WebNavigatorWorkerTest {
         check(!nav.ready&&nav.retryDelayMs>=1000,"stalled worker has no recovery backoff");
         nav.poll();check(nav.worker.state()==QProcess::NotRunning,"worker restarted during backoff");
         auto delay=nav.retryDelayMs;nav.failed();check(nav.retryDelayMs==delay,"duplicate failure doubled backoff");
+        WebNavigator retryNav(backend,cfg,[]{return false;});retryNav.timer.stop();
+        retryNav.worker.setProgram(QCoreApplication::applicationFilePath());retryNav.worker.setArguments({"--retry-worker"});retryNav.elapsed.start();retryNav.worker.start();
+        until([&]{return retryNav.ready;});auto retryPid=retryNav.worker.processId();
+        retryNav.send(false);until([&]{return !retryNav.waiting;});check(!context.isEmpty(),"Retry test failed to arm body");
+        retryNav.key("f");until([&]{return !retryNav.waiting&&retryNav.pendingKey.isEmpty();});
+        check(actions==1&&retryNav.validationRetries==1,"Transient validation discarded an owned scroll command instead of retrying");
+        check(retryNav.worker.processId()==retryPid,"Transient validation restarted worker");
         puts("PASS: late replies drain without reconnecting/rearming input; stalled worker stops; recovery backs off");
     }
 };
 int main(int argc,char **argv){
-    if(argc==2&&QByteArray(argv[1])=="--worker"){
+    if(argc==2&&(QByteArray(argv[1])=="--worker"||QByteArray(argv[1])=="--retry-worker")){
+        bool retry=QByteArray(argv[1])=="--retry-worker";
         std::cout<<"{\"ready\":true}\n"<<std::flush;std::string line;int n=0;
         while(std::getline(std::cin,line)){
-            auto r=QJsonDocument::fromJson(QByteArray::fromStdString(line)).object();QThread::msleep(++n==1?750:10000);
+            auto r=QJsonDocument::fromJson(QByteArray::fromStdString(line)).object();++n;
+            if(retry){
+                QJsonObject value{{"request_id",r["request_id"]},{"safe",true},{"focus","body"},{"document","page"},{"viewport",QJsonArray{0,0,800,600}},{"scrollPoint",QJsonArray{400,300}}};
+                if(n==2)value={{"request_id",r["request_id"]},{"error","temporary accessibility timeout"}};
+                std::cout<<QJsonDocument(value).toJson(QJsonDocument::Compact).constData()<<'\n'<<std::flush;continue;
+            }
+            QThread::msleep(n==1?750:10000);
             auto reply=QJsonDocument(QJsonObject{{"request_id",r["request_id"]},{"safe",true}}).toJson(QJsonDocument::Compact);
             std::cout<<reply.constData()<<'\n'<<std::flush;
         }return 0;

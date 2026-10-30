@@ -3,10 +3,10 @@
 <div id="status" role="status">Preparing scroll test</div><main><h1>Gikey held direction test</h1><p>Only this local fixture receives test input.</p></main>
 <script>
 history.scrollRestoration="manual";
-let previous=0,down=0,up=0,leaks=0,directions=[],wheelDeltas=[],ready=false;
-function show(){document.querySelector('#status').textContent=`Position: ${Math.round(scrollY)} | DOWN events: ${down} | UP events: ${up} | LEAKED F/D: ${leaks} | Viewport: ${innerHeight} | Wheel px: ${wheelDeltas.join(", ")} | Directions: ${directions.join(' → ')}`;}
+let previous=0,down=0,up=0,leaks=0,directions=[],wheelDeltas=[],ready=false,lastWheel=0,maxWheelGap=0;
+function show(){document.querySelector('#status').textContent=`Position: ${Math.round(scrollY)} | Max wheel gap: ${Math.round(maxWheelGap)}ms | DOWN events: ${down} | UP events: ${up} | LEAKED F/D: ${leaks} | Viewport: ${innerHeight} | Wheel px: ${wheelDeltas.join(", ")} | Directions: ${directions.join(' → ')}`;}
 addEventListener('scroll',()=>{if(ready){let direction=scrollY>previous?'DOWN':scrollY<previous?'UP':'';if(direction){if(direction==='DOWN')down++;else up++;if(directions.at(-1)!==direction)directions.push(direction);}}previous=scrollY;show();});
-addEventListener('wheel',e=>{wheelDeltas.push(Math.round(e.deltaY*10)/10);wheelDeltas=wheelDeltas.slice(-12);show();},{passive:true});
+addEventListener('wheel',e=>{const now=performance.now();if(lastWheel)maxWheelGap=Math.max(maxWheelGap,now-lastWheel);lastWheel=now;wheelDeltas.push(Math.round(e.deltaY*10)/10);wheelDeltas=wheelDeltas.slice(-12);show();},{passive:true});
 addEventListener('keydown',e=>{if((['KeyF','KeyD'].includes(e.code)||['f','d'].includes(e.key.toLowerCase()))&&!e.ctrlKey&&!e.altKey&&!e.metaKey){leaks++;show();}});
 addEventListener('load',()=>{scrollTo(0,8000);setTimeout(()=>{previous=scrollY;ready=true;show();},150);});
 </script>

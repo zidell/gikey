@@ -5,6 +5,12 @@
 #include <cstdint>
 #include <vector>
 
+// Renew before a normal accessibility round trip can consume the remaining
+// lease. The 600ms bound matches web key capture; failures never extend it.
+struct ScrollValidation {
+    static constexpr int renewMs=64,leaseMs=600;
+};
+
 // OS-independent tap/hold policy. Native adapters only deliver wheel units.
 // Start moving on press; a short release completes exactly one configured unit,
 // subtracting motion already delivered. A long release stops immediately.
