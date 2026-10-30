@@ -123,7 +123,7 @@ void App::receiveBrowser(){
 void App::receiveData(const QJsonObject &data){
         if(data["ready"].toBool()){workerReady=true;report("준비 · "+cfg.triggerText());return;}
         if(data["stage"]=="browser"&&data["request_id"].toString()==stagedRequestId){
-            if(!busy&&!coordinateGrid.active()&&!targets.isEmpty()&&!selected&&!data.contains("error")){QVector<Target> controls;for(auto value:data["targets"].toArray()){auto target=Target::fromJson(value.toObject());browserTargetIds.insert(target.id);controls.append(target);}targets=assignWebTargets(targets,controls,cfg.alphabet);draw();}
+            if(!busy&&!coordinateGrid.active()&&!targets.isEmpty()&&!selected&&!data.contains("error")){QVector<Target> controls;for(auto value:data["targets"].toArray()){auto target=Target::fromJson(value.toObject());if(std::any_of(targets.cbegin(),targets.cend(),[&](const auto &existing){return existing.id==target.id;}))continue;browserTargetIds.insert(target.id);controls.append(target);}targets=assignWebTargets(targets,controls,cfg.alphabet);draw();}
             stagedRequestId.clear();return;
         }
         if(!busy||data["request_id"].toString()!=currentRequestId){logEvent("worker.stale_reply",{{"request_id",data["request_id"]}},"warning");return;}
@@ -138,7 +138,7 @@ void App::receiveData(const QJsonObject &data){
             logEvent("targets.assigned",{{"request_id",currentRequestId},{"raw",candidates.size()},{"filtered",targets.size()},{"scroll_regions",scrolls},{"target_metadata",metadata}});
             if(!backend->ready()){logEvent("mode.ready_rejected",{{"request_id",currentRequestId}},"warning");cancel();return;}
             if(targets.isEmpty())coordinateGrid.start(rectFromJson(window["clientBox"]),cfg.alphabet);
-            if(data["stage"]=="web")sendBrowser({{"operation","browser-controls"},{"window",window},{"budget_ms",cfg.timeoutMs-100},{"request_id",stagedRequestId}});
+            if(data["stage"]=="web")sendBrowser({{"operation",data["supplement"].toBool()?"web-supplement":"browser-controls"},{"window",window},{"budget_ms",cfg.timeoutMs-100},{"request_id",stagedRequestId}});
             logEvent("hints.presented",{{"request_id",currentRequestId},{"targets",targets.size()},{"elapsed_ms",started.elapsed()}});
             if(coordinateGrid.active())report("접근성 요소 없음 · 좌표 선택 모드");
             else if(std::all_of(targets.cbegin(),targets.cend(),[](auto &t){return t.role=="title bar button";}))report("창 버튼만 인식 · Backspace로 내부 좌표 선택");

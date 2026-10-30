@@ -2,6 +2,7 @@
 #include "app.h"
 #include <QApplication>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QThread>
 #include <iostream>
 
@@ -46,6 +47,18 @@ struct AppWorkerTest {
         check(app.browserWorker.processId()==browserPid,"normal cancel restarted browser worker");
         check(app.browserPending.isEmpty()&&app.browserInFlightId.isEmpty(),"browser queue did not drain");
         check(app.targets.isEmpty()&&!app.busy,"stale browser reply changed UI state");
+
+        Target standard;standard.id="standard";standard.role="button";standard.box={10,10,30,30};
+        Target custom=standard;custom.id="custom";custom.box={50,10,30,30};
+        app.targets=assignWebTargets({standard},{},config.alphabet);
+        auto firstCode=app.targets[0].code;
+        app.stagedRequestId="supplement";
+        app.receiveData({{"request_id","supplement"},{"stage","browser"},
+                        {"targets",QJsonArray{standard.json(),custom.json()}}});
+        check(app.targets.size()==2,"supplement duplicated an existing standard control");
+        check(app.targets[0].id=="standard"&&app.targets[0].code==firstCode,"supplement reassigned a visible hint key");
+        check(!app.browserTargetIds.contains("standard")&&app.browserTargetIds.contains("custom"),"supplement routed standard validation to the wrong worker");
+        app.cancel();
 
         app.sendBrowser({{"request_id","hung"},{"operation","hang"}});
         app.cancel();app.browserDeadline.start(40);

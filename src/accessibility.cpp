@@ -130,6 +130,7 @@ struct Accessibility::Private {
                 geometryBatch.add(n,"org.a11y.atspi.Accessible","GetState",{},[&,id](auto &it){if(dbus_message_iter_get_arg_type(&it)!=DBUS_TYPE_ARRAY)return;DBusMessageIter a;dbus_message_iter_recurse(&it,&a);auto states=owned(atspi_state_set_new(nullptr));
                     for(int word=0;word<2&&dbus_message_iter_get_arg_type(&a)==DBUS_TYPE_UINT32;++word){dbus_uint32_t bits;dbus_message_iter_get_basic(&a,&bits);for(int b=0;b<32;++b)if(word*32+b<ATSPI_STATE_LAST_DEFINED&&(bits&(1u<<b)))atspi_state_set_add(states.get(),AtspiStateType(word*32+b));dbus_message_iter_next(&a);}stateCache.insert(id,states);});
                 }
+                if(pageOnly&&passiveLayout(n)&&parentCache.contains(id))continue;
                 geometryBatch.add(n,"org.freedesktop.DBus.Properties","GetAll",[](auto m){const char *iface="org.a11y.atspi.Accessible";dbus_message_append_args(m,DBUS_TYPE_STRING,&iface,DBUS_TYPE_INVALID);},[&,id](auto &it){if(dbus_message_iter_get_arg_type(&it)!=DBUS_TYPE_ARRAY)return;DBusMessageIter a;dbus_message_iter_recurse(&it,&a);
                     for(int j=0;j<32&&dbus_message_iter_get_arg_type(&a)==DBUS_TYPE_DICT_ENTRY;++j){DBusMessageIter entry;dbus_message_iter_recurse(&a,&entry);if(dbus_message_iter_get_arg_type(&entry)!=DBUS_TYPE_STRING)break;const char *key;dbus_message_iter_get_basic(&entry,&key);dbus_message_iter_next(&entry);if(dbus_message_iter_get_arg_type(&entry)!=DBUS_TYPE_VARIANT)break;DBusMessageIter v;dbus_message_iter_recurse(&entry,&v);
                         if(!strcmp(key,"Name")&&dbus_message_iter_get_arg_type(&v)==DBUS_TYPE_STRING){const char *name;dbus_message_iter_get_basic(&v,&name);nameCache.insert(id,QString::fromUtf8(name));}
@@ -409,7 +410,7 @@ struct Accessibility::Private {
         if(!webContextSafe(result,rectFromJson(window["clientBox"])))return {{"safe",false}};
         webDocument=document;webViewport=viewport;webTransform=transform;return result;
     }
-    QJsonObject collect(const QJsonObject &window,bool pageOnly=false,bool chromeOnly=false){
+    QJsonObject collect(const QJsonObject &window,bool pageOnly=false,bool chromeOnly=false,bool standardOnly=false){
         // Each worker validates only its latest collection. Retaining controls
         // from older browser windows keeps their entire accessible trees alive.
         nodes.clear();transforms.clear();if(!pageOnly)nodeCoordinates.clear();customActions.clear();layoutNodes.clear();bridgeNodes.clear();targetDocuments.clear();
@@ -427,6 +428,10 @@ struct Accessibility::Private {
             auto roles=g_array_new(FALSE,FALSE,sizeof(AtspiRole));
             for(auto role:{ATSPI_ROLE_PUSH_BUTTON,ATSPI_ROLE_PUSH_BUTTON_MENU,ATSPI_ROLE_TOGGLE_BUTTON,ATSPI_ROLE_CHECK_BOX,ATSPI_ROLE_RADIO_BUTTON,ATSPI_ROLE_ENTRY,ATSPI_ROLE_PASSWORD_TEXT,ATSPI_ROLE_LINK,ATSPI_ROLE_COMBO_BOX,ATSPI_ROLE_MENU_ITEM,ATSPI_ROLE_CHECK_MENU_ITEM,ATSPI_ROLE_RADIO_MENU_ITEM,ATSPI_ROLE_PAGE_TAB,ATSPI_ROLE_SPIN_BUTTON,ATSPI_ROLE_TABLE_CELL,ATSPI_ROLE_LIST_ITEM,ATSPI_ROLE_TREE_ITEM,ATSPI_ROLE_TABLE_ROW,ATSPI_ROLE_COLUMN_HEADER,ATSPI_ROLE_ROW_HEADER,ATSPI_ROLE_TEXT,ATSPI_ROLE_SCROLL_PANE,ATSPI_ROLE_DOCUMENT_WEB,ATSPI_ROLE_DOCUMENT_FRAME,ATSPI_ROLE_DOCUMENT_TEXT,ATSPI_ROLE_VIEWPORT,ATSPI_ROLE_SCROLL_BAR,ATSPI_ROLE_SECTION})g_array_append_val(roles,role);
             for(auto role:{ATSPI_ROLE_PANEL,ATSPI_ROLE_GROUPING,ATSPI_ROLE_IMAGE,ATSPI_ROLE_HEADING,ATSPI_ROLE_LABEL,ATSPI_ROLE_LANDMARK,ATSPI_ROLE_CANVAS,ATSPI_ROLE_SLIDER,ATSPI_ROLE_FILLER,ATSPI_ROLE_EMBEDDED})g_array_append_val(roles,role);
+            if(standardOnly){
+                g_array_set_size(roles,0);
+                for(auto role:{ATSPI_ROLE_PUSH_BUTTON,ATSPI_ROLE_PUSH_BUTTON_MENU,ATSPI_ROLE_TOGGLE_BUTTON,ATSPI_ROLE_CHECK_BOX,ATSPI_ROLE_RADIO_BUTTON,ATSPI_ROLE_ENTRY,ATSPI_ROLE_PASSWORD_TEXT,ATSPI_ROLE_LINK,ATSPI_ROLE_COMBO_BOX,ATSPI_ROLE_MENU_ITEM,ATSPI_ROLE_CHECK_MENU_ITEM,ATSPI_ROLE_RADIO_MENU_ITEM,ATSPI_ROLE_PAGE_TAB,ATSPI_ROLE_SPIN_BUTTON,ATSPI_ROLE_SLIDER,ATSPI_ROLE_TEXT})g_array_append_val(roles,role);
+            }
             auto rule=owned(atspi_match_rule_new(required.get(),ATSPI_Collection_MATCH_ALL,nullptr,ATSPI_Collection_MATCH_ALL,roles,ATSPI_Collection_MATCH_ANY,nullptr,ATSPI_Collection_MATCH_ALL,FALSE));g_array_unref(roles);
             GError *error=nullptr;auto matches=atspi_collection_get_matches(collection.get(),rule.get(),ATSPI_Collection_SORT_ORDER_CANONICAL,1500,TRUE,&error);
             std::shared_ptr<GArray> result(matches,[](GArray *array){if(!array)return;for(guint i=0;i<array->len;++i){auto node=g_array_index(array,AtspiAccessible*,i);if(node)g_object_unref(node);}g_array_unref(array);});
@@ -446,6 +451,18 @@ struct Accessibility::Private {
                         auto parent=cachedParent(current.get());require(bool(parent),"접근성 후보의 창을 확인하지 못했습니다");
                         branches[nodeId(parent.get())].append(current);attached.insert(id);current=parent;require(++depth<=40,"접근성 후보 부모 조회 제한");
                     }
+                }
+                if(standardOnly){
+                    // Only ancestors of actual controls need verification. Read
+                    // those together rather than serializing each nesting level.
+                    auto ancestors=g_array_new(FALSE,FALSE,sizeof(AtspiAccessible*));
+                    std::shared_ptr<GArray> keepAncestors(ancestors,[](GArray *a){g_array_unref(a);});
+                    QSet<QString> queued;
+                    for(auto it=branches.cbegin();it!=branches.cend();++it)for(const auto &ancestor:it.value()){
+                        auto raw=ancestor.get();auto id=nodeId(raw);
+                        if(!stateCache.contains(id)&&!queued.contains(id)){queued.insert(id);g_array_append_val(ancestors,raw);}
+                    }
+                    batchMetadata(ancestors,true);
                 }
                 batched=true;logEvent("atspi.collection",{{"matches",int(matches->len)},{"ancestors",attached.size()},{"elapsed_ms",timer.elapsed()}},"debug");
             }
@@ -556,7 +573,7 @@ struct Accessibility::Private {
                     const bool container=scrollRoles.contains(role)||scrollAction||QStringList{"filler","panel","layered pane","tree","table","list"}.contains(role);
                     if(clickable||scrollRoles.contains(role)||scrollAction)t.name=nameCache.contains(id)?nameCache.value(id):nodeName(node.get());
                     if(clickable||container||role=="scroll bar")nodes.insert(id,node);
-                    if(clickable){targets.append(t);if(document)targetDocuments.insert(id,document);if(!explicitClick.isEmpty())customActions.insert(id,explicitClick);}
+                    if(clickable&&(!standardOnly||clicks.contains(role)||role=="slider"||capability.editable)){targets.append(t);if(document)targetDocuments.insert(id,document);if(!explicitClick.isEmpty())customActions.insert(id,explicitClick);}
                     if(container){auto s=t;s.kind="scroll";containers.insert(id,s);}
                     if(scrollRoles.contains(role)||scrollAction){t.kind="scroll";scrolls.insert(id,t);scrollChain.append(id);}
                     if(role=="scroll bar"&&!state(states.get(),ATSPI_STATE_HORIZONTAL)&&(state(states.get(),ATSPI_STATE_VERTICAL)||t.box.height()>t.box.width())){bars.append(t);if(!item.scrollAncestors.isEmpty())evidence.insert(item.scrollAncestors.last());}
@@ -577,11 +594,11 @@ struct Accessibility::Private {
             int rendered=0;for(auto &t:targets)if(isItemRole(t.role)&&!t.ancestors.isEmpty()&&t.ancestors.last()==it.key())++rendered;
             if(rendered>0&&childCount(nodes[it.key()].get())>rendered)evidence.insert(it.key());
         }
-        for(auto it=scrolls.cbegin();it!=scrolls.cend();++it)if(evidence.contains(it.key()))targets.append(it.value());
-        for(auto &id:evidence)if(containers.contains(id)&&!scrolls.contains(id)){
+        for(auto it=scrolls.cbegin();it!=scrolls.cend();++it)if(!standardOnly&&evidence.contains(it.key()))targets.append(it.value());
+        for(auto &id:evidence)if(!standardOnly&&containers.contains(id)&&!scrolls.contains(id)){
             auto t=containers[id];t.name=nodeName(nodes[id].get());targets.append(t);
         }
-        for(auto &bar:bars){bool vertical=bar.box.height()>bar.box.width();
+        for(auto &bar:bars){if(standardOnly)continue;bool vertical=bar.box.height()>bar.box.width();
             for(auto it=bar.ancestors.crbegin();it!=bar.ancestors.crend();++it){if(!containers.contains(*it))continue;auto p=containers[*it];
                 double pa=p.box.width()*p.box.height(),ba=bar.box.width()*bar.box.height();
                 if(pa>ba*4&&(vertical?p.box.width()>bar.box.width()*3:p.box.height()>bar.box.height()*3)){
@@ -676,12 +693,13 @@ QJsonObject Accessibility::request(const QJsonObject &request){
                 catch(const std::exception &e){logEvent("terminal.controls_failed",{{"error",QString::fromUtf8(e.what())}},"debug");}
                 return withDecorationTargets({{"targets",targets},{"source","terminal-pane-frames"},{"query_ms",d->timer.elapsed()}},w);}
         }
+        if(request["operation"]=="web-supplement"){auto result=withDecorationTargets(d->collect(w),w);result["stage"]="browser";return result;}
         if(request["operation"]=="browser-controls"){auto browser=withDecorationTargets(d->collect(w,false,true),w);browser["stage"]="browser";return browser;}
         if(request["page_priority"].toBool()){
             auto phase=d->timer.elapsed();bool pageFound=false;
             try{pageFound=d->hintDocument(w);}catch(const std::exception &e){logEvent("atspi.hint_document_fallback",{{"error",QString::fromUtf8(e.what())}},"debug");}
             logEvent("atspi.hint_document",{{"found",pageFound},{"elapsed_ms",d->timer.elapsed()-phase}},"debug");
-            if(pageFound){auto page=d->collect(w,true);if(!page["targets"].toArray().isEmpty()){page["stage"]="web";return page;}}
+            if(pageFound){auto page=d->collect(w,true,false,true);if(!page["targets"].toArray().isEmpty()){page["stage"]="web";page["supplement"]=true;return page;}}
         }
         auto result=d->collect(w);
         if(result["targets"].toArray().isEmpty())if(auto target=terminalViewport(w)){result["targets"]=QJsonArray{target->json()};result["source"]="native-terminal-viewport";}
