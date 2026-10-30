@@ -4,6 +4,7 @@
 #include "platform/web_navigation.h"
 #include "logging.h"
 #include <QApplication>
+#include <algorithm>
 WebNavigator::WebNavigator(Backend &b,const Config &c,std::function<bool()> active):backend(b),cfg(c),hintsActive(std::move(active)){
     if(!cfg.webAuto)return;
     connect(&worker,&QProcess::readyReadStandardOutput,this,&WebNavigator::receive);
@@ -16,16 +17,27 @@ WebNavigator::~WebNavigator(){timer.stop();worker.blockSignals(true);worker.kill
 void WebNavigator::disarm(bool stopHold,bool replayText){backend.setWebContext({},{{"stop_hold",stopHold},{"replay_text",replayText}});armedContext={};armedWindow={};}
 void WebNavigator::failed(){
     ready=false;waiting=false;buffer.clear();
+    if(!retryClock.isValid()||retryClock.elapsed()>=retryDelayMs){restartFailures=std::min(restartFailures+1,7);retryDelayMs=std::min(60000,1000*(1<<(restartFailures-1)));retryClock.restart();}
     if(!pendingKey.isEmpty()){backend.webAction(pendingKey,cfg.steps,false,true);pendingKey.clear();}
     disarm();
 }
 void WebNavigator::poll(){
     try{
-        if(waiting){if(elapsed.elapsed()>500){failed();worker.kill();}return;}
+        if(waiting){
+            if(elapsed.elapsed()>500&&!expired){expired=true;if(!pendingKey.isEmpty())backend.webAction(pendingKey,cfg.steps,false,true);pendingKey.clear();disarm();logEvent("web.reply_expired",{},"debug");}
+            if(elapsed.elapsed()>std::max(1000,cfg.timeoutMs)){failed();worker.kill();}
+            return;
+        }
         if(hintsActive()||QApplication::activeModalWidget()){disarm();return;}
         auto w=backend.snapshot();
         if(!supportedWebBrowser(w)){disarm();return;}
-        if(!ready){if(worker.state()==QProcess::NotRunning){worker.setProgram(QCoreApplication::applicationFilePath());worker.setArguments({"--worker"});worker.start();}return;}
+        if(!ready){
+            if(worker.state()==QProcess::NotRunning){
+                if(retryClock.isValid()&&retryClock.elapsed()<retryDelayMs)return;
+                worker.setProgram(QCoreApplication::applicationFilePath());worker.setArguments({"--worker"});elapsed.restart();worker.start();
+            }else if(elapsed.isValid()&&elapsed.elapsed()>std::max(1000,cfg.timeoutMs)){failed();worker.kill();}
+            return;
+        }
         send(false);
     }catch(const std::exception &e){logEvent("web.poll_failed",{{"error",QString::fromUtf8(e.what())}},"debug");failed();}
 }
@@ -40,7 +52,7 @@ void WebNavigator::send(bool action){
     if(action&&!sameWindow(armedWindow,requestWindow)){backend.webAction(pendingKey,cfg.steps,false,true);pendingKey.clear();disarm();return;}
     requestId="web-"+QString::number(++sequence);
     QJsonObject request{{"operation","web-context"},{"request_id",requestId},{"window",requestWindow},{"budget_ms",250}};
-    waiting=true;elapsed.restart();worker.write(QJsonDocument(request).toJson(QJsonDocument::Compact)+'\n');
+    waiting=true;expired=false;elapsed.restart();worker.write(QJsonDocument(request).toJson(QJsonDocument::Compact)+'\n');
 }
 void WebNavigator::receive(){
     buffer+=worker.readAllStandardOutput();
@@ -49,6 +61,10 @@ void WebNavigator::receive(){
         if(result["ready"].toBool()){ready=true;continue;}
         if(!waiting||result["request_id"].toString()!=requestId)continue;
         waiting=false;
+        // The input lease has expired; drain the reply without rearming input
+        // or reconnecting to every accessible application in the session.
+        if(expired||elapsed.elapsed()>500){if(!pendingKey.isEmpty())backend.webAction(pendingKey,cfg.steps,false,true);pendingKey.clear();disarm();continue;}
+        restartFailures=0;retryDelayMs=0;retryClock.invalidate();
         auto state=result["error"].toString(result["textInput"].toBool()?"text-input":result["safe"].toBool()?"body":result["reason"].toString("unavailable"));
         if(state!=lastContextState){lastContextState=state;logEvent("web.context",{{"state",state},{"window",logWindow(requestWindow)},{"focus_role",result["focusRole"]},{"focus_path",result["focusPath"]}},"debug");}
         try{

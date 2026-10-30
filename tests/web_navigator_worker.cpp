@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "web_navigator.h"
+#include <QApplication>
+#include <QJsonDocument>
+#include <QThread>
+#include <iostream>
+
+// A desktop-free backend: tests never acquire permissions or send real input.
+struct Backend::Private {};
+static QJsonObject context;
+static int actions=0;
+Backend::Backend(const Config &,bool):d(std::make_unique<Private>()){}
+Backend::~Backend()=default;
+QJsonObject Backend::snapshot(){return {{"app","fixture"},{"pid",1},{"id","fixture"},{"clientBox",QJsonArray{0,0,800,600}}};}
+void Backend::setWebContext(const QJsonObject &window,const QJsonObject &c){context=window.isEmpty()?QJsonObject{}:c;}
+bool Backend::webAction(const QString &,int,bool,bool discard,const QJsonObject &){if(!discard)++actions;return true;}
+static void check(bool b,const char *s){if(!b)throw std::runtime_error(s);}
+template<class F> static void until(F done,int timeout=3000){QElapsedTimer t;t.start();while(!done()){check(t.elapsed()<timeout,"test timed out");QCoreApplication::processEvents();QThread::msleep(1);}}
+struct WebNavigatorWorkerTest {
+    static void run(){
+        Config cfg;cfg.timeoutMs=1000;Backend backend(cfg);WebNavigator nav(backend,cfg,[]{return false;});nav.timer.stop();
+        nav.worker.setProgram(QCoreApplication::applicationFilePath());nav.worker.setArguments({"--worker"});nav.elapsed.start();nav.worker.start();
+        until([&]{return nav.ready;});auto pid=nav.worker.processId();
+        nav.send(false);nav.pendingKey="d";
+        until([&]{return nav.elapsed.elapsed()>520;});nav.poll();
+        check(nav.expired&&nav.waiting&&nav.ready,"soft expiry did not retain the in-flight worker");
+        check(nav.pendingKey.isEmpty(),"expired input was retained");
+        until([&]{return !nav.waiting;});
+        check(nav.worker.processId()==pid&&nav.ready,"late response restarted worker");
+        check(context.isEmpty()&&actions==0,"late response rearmed input or performed an action");
+        nav.send(false);
+        until([&]{nav.poll();return nav.worker.state()==QProcess::NotRunning;});
+        check(!nav.ready&&nav.retryDelayMs>=1000,"stalled worker has no recovery backoff");
+        nav.poll();check(nav.worker.state()==QProcess::NotRunning,"worker restarted during backoff");
+        auto delay=nav.retryDelayMs;nav.failed();check(nav.retryDelayMs==delay,"duplicate failure doubled backoff");
+        puts("PASS: late replies drain without reconnecting/rearming input; stalled worker stops; recovery backs off");
+    }
+};
+int main(int argc,char **argv){
+    if(argc==2&&QByteArray(argv[1])=="--worker"){
+        std::cout<<"{\"ready\":true}\n"<<std::flush;std::string line;int n=0;
+        while(std::getline(std::cin,line)){
+            auto r=QJsonDocument::fromJson(QByteArray::fromStdString(line)).object();QThread::msleep(++n==1?750:10000);
+            auto reply=QJsonDocument(QJsonObject{{"request_id",r["request_id"]},{"safe",true}}).toJson(QJsonDocument::Compact);
+            std::cout<<reply.constData()<<'\n'<<std::flush;
+        }return 0;
+    }
+    QApplication q(argc,argv);try{WebNavigatorWorkerTest::run();return 0;}catch(const std::exception &e){fprintf(stderr,"FAIL: %s\n",e.what());return 1;}
+}

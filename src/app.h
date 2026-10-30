@@ -15,6 +15,7 @@
 #include <vector>
 class App:public QObject {
     Q_OBJECT
+    friend struct AppWorkerTest;
     Config cfg;
     QString configPath;
     void initializeBackend();
@@ -28,12 +29,14 @@ class App:public QObject {
     QByteArray browserBuffer;
     QJsonObject browserPending;
     QString browserRequestId;
+    QString browserInFlightId;
     QSet<QString> browserTargetIds;
     bool browserReady=false;
     void sendBrowser(const QJsonObject &request);
+    void dispatchBrowser();
     void receiveBrowser();
     void receiveData(const QJsonObject &data);
-    QTimer timeout,heartbeat,permissionRetry;
+    QTimer timeout,workerDeadline,browserDeadline,heartbeat,permissionRetry;
     QSystemTrayIcon tray;
     QMenu menu;
     QAction *statusAction=nullptr;

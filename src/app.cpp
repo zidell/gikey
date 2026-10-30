@@ -31,16 +31,20 @@ App::App(const Config &config,const QString &file):cfg(config),configPath(file){
     connect(&worker,&QProcess::readyReadStandardOutput,this,&App::receive);
     connect(&browserWorker,&QProcess::readyReadStandardOutput,this,&App::receiveBrowser);
     connect(&browserWorker,&QProcess::readyReadStandardError,this,[this]{browserWorker.readAllStandardError();});
-    connect(&browserWorker,&QProcess::finished,this,[this]{browserReady=false;browserBuffer.clear();});
+    connect(&browserWorker,&QProcess::finished,this,[this]{browserReady=false;browserBuffer.clear();browserInFlightId.clear();browserDeadline.stop();});
     connect(&worker,&QProcess::readyReadStandardError,this,[this]{auto data=worker.readAllStandardError();logEvent("worker.stderr",{{"message",QString::fromUtf8(data).left(4096)}},"warning");fwrite(data.constData(),1,data.size(),stderr);});
     connect(&worker,&QProcess::finished,this,[this](int exitCode,QProcess::ExitStatus status){
         logEvent("worker.stopped",{{"exit_code",exitCode},{"crashed",status==QProcess::CrashExit},{"request_id",currentRequestId},{"busy",busy}});
-        workerReady=false;buffer.clear();if(closing)return;
+        workerDeadline.stop();workerReady=false;buffer.clear();if(closing)return;
         if(busy)cancel("접근성 프로세스가 종료되었습니다");
         QTimer::singleShot(100,this,[this]{if(!closing)startWorker();});
     });
     connect(&worker,&QProcess::errorOccurred,this,[this](QProcess::ProcessError e){if(e==QProcess::FailedToStart){report("접근성 프로세스 시작 실패");qApp->quit();}});
     timeout.setSingleShot(true);connect(&timeout,&QTimer::timeout,this,[this]{logEvent("query.timeout",{{"request_id",currentRequestId},{"timeout_ms",cfg.timeoutMs}},"error");cancel("접근성 조회 시간 초과");});
+    // Cancelling the UI does not cancel a synchronous native query. Keep its
+    // deadline alive while draining the reply, and restart only if it stalls.
+    workerDeadline.setSingleShot(true);connect(&workerDeadline,&QTimer::timeout,this,[this]{logEvent("worker.unresponsive",{},"warning");workerReady=false;worker.kill();});
+    browserDeadline.setSingleShot(true);connect(&browserDeadline,&QTimer::timeout,this,[this]{auto id=browserRequestId;browserReady=false;browserPending={};browserRequestId.clear();browserWorker.kill();if(!id.isEmpty())receiveData({{"request_id",id},{"stage",id==stagedRequestId?"browser":"validate"},{"error","브라우저 컨트롤 조회 시간 초과"}});});
     connect(&heartbeat,&QTimer::timeout,this,[this]{
         if(stopRequested){qApp->quit();return;}
         try{if(backend)backend->heartbeat();}catch(const std::exception &e){report(QString::fromUtf8(e.what()));qApp->quit();}
@@ -64,11 +68,10 @@ void App::startWorker(){if(!backend)return;if(worker.state()!=QProcess::NotRunni
 void App::cancel(const QString &reason){
     coordinateGrid.clear();
     logEvent("mode.cancel",{{"reason",reason},{"request_id",currentRequestId},{"busy",busy},{"targets",targets.size()},{"scroll_mode",selected.has_value()}},reason.isEmpty()?"debug":"warning");
-    browserWorker.kill();browserPending={};browserRequestId.clear();browserTargetIds.clear();
+    browserPending={};browserRequestId.clear();browserTargetIds.clear();
     ++noticeGeneration;noticeVisible=false;newTab=false;currentRequestId.clear();stagedRequestId.clear();
     for(auto &o:overlays)o->clear();targets.clear();prefix.clear();selected.reset();wanted.reset();timeout.stop();
-    bool interrupted=busy;busy=false;
-    if(interrupted){workerReady=false;worker.kill();}
+    busy=false;
     if(backend)backend->cancel();if(!reason.isEmpty()){report(reason);showNotice(reason);}
 }
 void App::inputEvent(QString type,QString k){
@@ -78,7 +81,7 @@ void App::inputEvent(QString type,QString k){
             coordinateGrid.clear();
             ++noticeGeneration;noticeVisible=false;newTab=false;logEvent("trigger.received");
             for(auto &o:overlays)o->clear();targets.clear();prefix.clear();selected.reset();wanted.reset();
-            browserWorker.kill();browserPending={};browserRequestId.clear();browserTargetIds.clear();stagedRequestId.clear();window=backend->snapshot();logEvent("window.selected",logWindow(window));started.start();for(auto &o:overlays)o->display({},"","요소 확인 중…");request();
+            browserPending={};browserRequestId.clear();browserTargetIds.clear();stagedRequestId.clear();window=backend->snapshot();logEvent("window.selected",logWindow(window));started.start();for(auto &o:overlays)o->display({},"","요소 확인 중…");request();
         }else if(type=="key")key(k);
         else if(type=="web-key"&&webNavigator)webNavigator->key(k);
     }catch(const std::exception &e){try{cancel(QString::fromUtf8(e.what()));}catch(...){qApp->quit();}}
@@ -90,23 +93,28 @@ void App::request(const std::optional<Target> &target){
     auto available=cfg.alphabet;if(cfg.webAuto&&available.size()>=3)data["page_priority"]=true;
     wanted=target;if(wanted)data["wanted"]=wanted->json();busy=true;
     logEvent("query.sent",{{"request_id",currentRequestId},{"operation",wanted?"validate":"collect"},{"window",logWindow(window)},{"target_id",wanted?wanted->id:QString()}});
-    if(wanted&&browserTargetIds.contains(wanted->id))sendBrowser(data);else worker.write(QJsonDocument(data).toJson(QJsonDocument::Compact)+'\n');timeout.start(cfg.timeoutMs);
+    if(wanted&&browserTargetIds.contains(wanted->id))sendBrowser(data);else {workerReady=false;workerDeadline.start(cfg.timeoutMs);worker.write(QJsonDocument(data).toJson(QJsonDocument::Compact)+'\n');}timeout.start(cfg.timeoutMs);
 }
 void App::receive(){
     buffer+=worker.readAllStandardOutput();
-    while(buffer.contains('\n')){auto n=buffer.indexOf('\n');auto data=QJsonDocument::fromJson(buffer.left(n)).object();buffer.remove(0,n+1);receiveData(data);}
+    while(buffer.contains('\n')){auto n=buffer.indexOf('\n');auto data=QJsonDocument::fromJson(buffer.left(n)).object();buffer.remove(0,n+1);workerDeadline.stop();workerReady=true;receiveData(data);}
 }
 void App::sendBrowser(const QJsonObject &data){
     browserRequestId=data["request_id"].toString();
-    if(browserReady)browserWorker.write(QJsonDocument(data).toJson(QJsonDocument::Compact)+'\n');
-    else {browserPending=data;if(browserWorker.state()==QProcess::NotRunning){browserWorker.setProgram(QCoreApplication::applicationFilePath());browserWorker.setArguments({"--worker"});browserWorker.start();}}
-    auto id=browserRequestId;QTimer::singleShot(cfg.timeoutMs,this,[this,id]{if(browserRequestId==id){browserWorker.kill();browserPending={};browserRequestId.clear();receiveData({{"request_id",id},{"stage",id==stagedRequestId?"browser":"validate"},{"error","브라우저 컨트롤 조회 시간 초과"}});}});
+    browserPending=data;dispatchBrowser();
+    if(browserWorker.state()==QProcess::NotRunning){browserWorker.setProgram(QCoreApplication::applicationFilePath());browserWorker.setArguments({"--worker"});browserDeadline.start(cfg.timeoutMs);browserWorker.start();}
+}
+void App::dispatchBrowser(){
+    if(!browserReady||!browserInFlightId.isEmpty()||browserPending.isEmpty())return;
+    browserInFlightId=browserPending["request_id"].toString();browserDeadline.start(cfg.timeoutMs);
+    browserWorker.write(QJsonDocument(browserPending).toJson(QJsonDocument::Compact)+'\n');browserPending={};
 }
 void App::receiveBrowser(){
     browserBuffer+=browserWorker.readAllStandardOutput();
     while(browserBuffer.contains('\n')){auto n=browserBuffer.indexOf('\n');auto data=QJsonDocument::fromJson(browserBuffer.left(n)).object();browserBuffer.remove(0,n+1);
-        if(data["ready"].toBool()){browserReady=true;if(!browserPending.isEmpty()){browserWorker.write(QJsonDocument(browserPending).toJson(QJsonDocument::Compact)+'\n');browserPending={};}continue;}
-        if(data["request_id"].toString()==browserRequestId)browserRequestId.clear();receiveData(data);
+        if(data["ready"].toBool()){browserReady=true;browserDeadline.stop();dispatchBrowser();continue;}
+        if(data["request_id"].toString()==browserInFlightId){browserDeadline.stop();browserInFlightId.clear();}
+        if(data["request_id"].toString()==browserRequestId)browserRequestId.clear();receiveData(data);dispatchBrowser();
     }
 }
 void App::receiveData(const QJsonObject &data){

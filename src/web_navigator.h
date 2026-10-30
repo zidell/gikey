@@ -6,17 +6,20 @@
 #include <QElapsedTimer>
 #include <functional>
 class WebNavigator:public QObject {
+    friend struct WebNavigatorWorkerTest;
     Backend &backend;
     Config cfg;
     std::function<bool()> hintsActive;
     QProcess worker;
     QTimer timer;
     QElapsedTimer elapsed;
+    QElapsedTimer retryClock;
+    int retryDelayMs=0,restartFailures=0;
     QByteArray buffer;
     QJsonObject requestWindow,armedWindow,armedContext;
     QString pendingKey,requestId,lastContextState;
     quint64 sequence=0;
-    bool ready=false,waiting=false,verifying=false;
+    bool ready=false,waiting=false,verifying=false,expired=false;
     void poll();
     void send(bool action);
     void receive();
