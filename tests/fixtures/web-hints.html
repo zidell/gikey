@@ -33,3 +33,9 @@ document.getElementById('shadow').attachShadow({mode:'open'}).innerHTML =
 <div role="group" style="position:absolute;left:80px;top:-300px;width:300px;height:20px">
  <a href="#result" aria-label="Pagination 3" style="position:absolute;left:0;top:1150px">3</a>
 </div>
+
+<!-- A passive image must not become a hint; an image with a custom action must. -->
+<img alt="Passive image" width="40" height="40" style="position:absolute;left:650px;top:470px"
+ src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'%3E%3Crect width='40' height='40' fill='gray'/%3E%3C/svg%3E">
+<img alt="Clickable image" width="40" height="40" style="position:absolute;left:710px;top:470px"
+ onclick="report('image')" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'%3E%3Crect width='40' height='40' fill='blue'/%3E%3C/svg%3E">

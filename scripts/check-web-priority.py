@@ -18,7 +18,7 @@ latency = args.fixture == "latency"
 expected_title = "Gikey hint latency fixture" if latency else "Gikey web hint discovery"
 expected = {f"Latency target {i}" for i in range(1, 49)} if latency else {
     "Native button", "Custom click action", "ARIA button", "Visible child of empty parent",
-    "Outside layout wrapper", "Shadow button", "Frame button", "Pagination 3"}
+    "Outside layout wrapper", "Shadow button", "Frame button", "Pagination 3", "Clickable image"}
 bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 def snapshot():
     reply = bus.call_sync("org.kde.KWin", "/Gikey", "org.gikey.Input", "Snapshot",
@@ -41,7 +41,7 @@ if len(rows) != 3:
 for row in rows:
     names = {t["name"] for t in row.get("targets", []) if t["kind"] == "click"}
     missing = expected - names
-    unexpected = {"Covered button", "Disabled button"} & names
+    unexpected = {"Covered button", "Disabled button", "Passive image"} & names
     if row.get("stage") != "web" or row.get("error") or missing or unexpected:
         raise SystemExit(f"FAIL: stage={row.get('stage')}, error={row.get('error')}, "
                          f"missing={sorted(missing)}, unexpected={sorted(unexpected)}")
