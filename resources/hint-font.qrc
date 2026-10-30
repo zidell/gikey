@@ -1,0 +1,5 @@
+<RCC>
+  <qresource prefix="/gikey/fonts">
+    <file alias="NotoSans-Bold.ttf">fonts/NotoSans-Bold.ttf</file>
+  </qresource>
+</RCC>

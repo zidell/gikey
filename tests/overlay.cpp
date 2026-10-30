@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "overlay.h"
+#include "hint_font.h"
+#include <QFontInfo>
 #include "hint_layout.h"
 #include "coordinate_grid.h"
 #include <QApplication>
@@ -9,6 +11,12 @@ static long inkBrightness(const QImage &image,QRect rect){long result=0;for(int 
 int main(int argc,char **argv){
     QApplication q(argc,argv);
     try{
+        auto font=hintFont(10);
+        check(font.pixelSize()==13&&font.weight()==QFont::Bold,"Hint font lost shared logical size or weight");
+        check(QFontInfo(font).family()=="Noto Sans","Hint font substituted an OS default");
+        check(qAbs(QFontMetricsF(font).capHeight()-9.28125)<0.1,"Hint glyph height changed with platform DPI");
+        if(q.arguments().contains("--font-only"))return 0;
+
         auto groups=groupHintLabels({{100,80,22,18},{110,80,22,18},{130,80,22,18},{400,80,22,18}},
                                     {{100,90,100,30},{106,90,16,16},{130,90,16,16},{400,90,16,16}},{0,0,800,600});
         check(groups.size()==2&&groups[0].members.size()==3&&groups[0].members.contains(0)&&groups[0].members.contains(1)&&groups[0].members.contains(2),"Expanded/transitive overlap group lost a member or swallowed a distant label");

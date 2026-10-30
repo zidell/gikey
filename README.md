@@ -241,3 +241,5 @@ OCR로 읽지 않으며 캡처 실패 시 기존 힌트 경로를 사용합니�
 
 기본 인식 제한은 4500ms이며 결과가 준비되면 즉시 표시합니다. 설정 GUI 또는
 `config.toml`의 `timing.recognition_timeout_ms`에서 조정할 수 있습니다.
+
+힌트 글꼴은 앱에 포함된 Noto Sans Bold를 모든 OS에서 공통으로 사용합니다. `font_size`는 Linux 96 DPI 기준 크기이며, 10은 13 논리 픽셀입니다. OS별 포인트 DPI 대신 공통 논리 픽셀로 변환하고 화면 배율은 Qt가 적용합니다.
