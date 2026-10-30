@@ -5,6 +5,13 @@
 #include <QPainterPath>
 #include <algorithm>
 #include <QWindow>
+namespace {
+#ifdef Q_OS_WIN
+constexpr auto hintFontWeight=QFont::Normal;
+#else
+constexpr auto hintFontWeight=QFont::Bold;
+#endif
+}
 #ifdef GIKEY_KDE
 #include <window.h>
 #else
@@ -50,7 +57,7 @@ void Overlay::displayCoordinates(const QRectF &region,const QVector<Target> &cel
 void Overlay::rebuildLabels(){
     layout=std::make_unique<LabelLayout>();layout->screen=screen->geometry();layout->size=size();
     auto origin=layout->screen.topLeft();QPointF offset(-origin.x(),-origin.y());
-    QFont font("sans-serif",cfg.fontSize,QFont::Bold);QVector<QRectF> desired,boxes;QVector<bool> clicks;
+    QFont font("sans-serif",cfg.fontSize,hintFontWeight);QVector<QRectF> desired,boxes;QVector<bool> clicks;
     for(int i=0;i<targets.size();++i){
         auto &t=targets[i];if(!QRectF(layout->screen).intersects(t.box))continue;
         LabelLayout::Label label;label.target=i;label.text=t.code.toUpper();double inkWidth=0;
@@ -75,7 +82,7 @@ void Overlay::rebuildLabels(){
 void Overlay::paintEvent(QPaintEvent *){
     QPainter p(this);p.setRenderHint(QPainter::Antialiasing);if(demo)p.fillRect(rect(),QColor("#20252d"));
     auto origin=screen->geometry().topLeft();QPointF offset(-origin.x(),-origin.y());
-    p.setFont(QFont("sans-serif",cfg.fontSize,QFont::Bold));auto fm=p.fontMetrics();
+    p.setFont(QFont("sans-serif",cfg.fontSize,hintFontWeight));auto fm=p.fontMetrics();
     auto outline=[&](const Target &t){p.setBrush(Qt::NoBrush);p.setPen(QPen(cfg.scrollColor,cfg.borderWidth));p.drawRect(t.box.translated(offset).adjusted(1,1,-1,-1));};
     if(coordinateRegion){
         auto region=coordinateRegion->translated(offset);p.setPen(QPen(cfg.scrollColor,2));p.setBrush(Qt::NoBrush);p.drawRect(region.adjusted(1,1,-1,-1));
