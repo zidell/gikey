@@ -91,7 +91,7 @@ struct Accessibility::Private {
         // GTK4 on Wayland cannot supply global widget origins. Window-relative
         // coordinates retain each tab/button's actual position within the client.
         coordinates=window["app"].toString().contains("ghostty",Qt::CaseInsensitive)?ATSPI_COORD_TYPE_WINDOW:ATSPI_COORD_TYPE_SCREEN;
-        QVector<Ref<AtspiAccessible>> roots;int matchedApps=0;QJsonArray applications;
+        QVector<Ref<AtspiAccessible>> roots,windowCandidates;QVector<AccessibleWindowEvidence> windowEvidence;int matchedApps=0;QJsonArray applications;
         atspi_accessible_clear_cache_single(desktop.get());
         for(int i=0,n=childCount(desktop.get());i<n;++i){check();auto app=child(desktop.get(),i);if(!app)continue;
             GError *pidError=nullptr;auto pid=atspi_accessible_get_process_id(app.get(),&pidError);
@@ -128,8 +128,16 @@ struct Accessibility::Private {
                 if(attributes)g_hash_table_unref(attributes);
                 atspi_accessible_clear_cache_single(r.get());
                 auto s=owned(atspi_accessible_get_state_set(r.get()));
-                if(state(s.get(),ATSPI_STATE_ACTIVE)&&state(s.get(),ATSPI_STATE_SHOWING))roots.append(r);
+                if(state(s.get(),ATSPI_STATE_DEFUNCT)||!state(s.get(),ATSPI_STATE_SHOWING))continue;
+                auto comp=owned(atspi_accessible_get_component_iface(r.get()));if(!comp)continue;
+                windowCandidates.append(r);windowEvidence.append({nodeName(r.get()),nodeBounds(comp.get()),true,state(s.get(),ATSPI_STATE_ACTIVE)});
             }
+        }
+        if(!window["menu"].toBool()){
+            int selected=accessibleWindowIndex(windowEvidence,window);
+            if(selected>=0){roots.append(windowCandidates[selected]);
+                if(!windowEvidence[selected].active)logEvent("atspi.window_identity_fallback",{{"candidates",windowCandidates.size()},{"matched",1}},"debug");
+            }else if(selected==-2){errorCode="a11y_window_ambiguous";throw std::runtime_error("활성 접근성 창을 구분하지 못했습니다. 같은 제목과 크기의 창을 확인하세요");}
         }
         diagnostics={{"target_pid",window["pid"]},{"registered_processes",applications},{"matched_apps",matchedApps},{"active_roots",roots.size()}};
         logEvent("atspi.root_selection",diagnostics,roots.size()==1?"debug":"warning");
@@ -350,9 +358,11 @@ struct Accessibility::Private {
             // their cross-process document is visible. Only traverse the
             // measured remote bridge; its children still validate themselves.
             if(remoteBridge){bridgeNodes.insert(id);comp.reset();}
+            const bool layout=webHintLayout(item.insideDocument,role,item.insideDocument&&webLayoutRole(role)&&scrollAction(node.get()));
+            const bool traverseLayout=webHintTraverse(layout,state(states.get(),ATSPI_STATE_VISIBLE),state(states.get(),ATSPI_STATE_SHOWING));
             const bool remoteContainer=item.remoteTree&&!item.insideDocument&&role=="scroll pane";
             if(remoteContainer)bridgeNodes.insert(id);
-            if(!visible&&!remoteBridge&&!remoteContainer&&(comp||isItemRole(role))){
+            if(!visible&&!traverseLayout&&!remoteBridge&&!remoteContainer&&(comp||isItemRole(role))){
                 // Some item views (Dolphin) expose their viewport and offscreen
                 // items but no scrollbar. Use geometric overflow as evidence,
                 // never label hidden items themselves.
@@ -372,7 +382,6 @@ struct Accessibility::Private {
             }
             auto clip=item.clip,childClip=item.clip;auto scrollChain=item.scrollAncestors;
             auto transform=item.transform;
-            const bool layout=webHintLayout(item.insideDocument,role,item.insideDocument&&webLayoutRole(role)&&scrollAction(node.get()));
             if(layout)layoutNodes.insert(id);
             auto document=role=="document web"?node:item.document;
             if(comp){auto geometryStart=timer.nsecsElapsed();auto type=item.remoteTree?ATSPI_COORD_TYPE_WINDOW:coordinates;auto native=bounds(comp.get(),type);geometryNs+=timer.nsecsElapsed()-geometryStart;
@@ -490,8 +499,10 @@ struct Accessibility::Private {
             // Embedded document containers may omit visibility even when their
             // actual target is visible. Recheck that target and its document hit
             // below; the container still supplies clipping and ancestry.
-            if(component){require(isVisible(s.get())||embeddedDocument,"대상이 표시되지 않습니다");auto r=transforms.value(nodeId(current.get()),QTransform::fromTranslate(offset.x(),offset.y())).mapRect(bounds(component.get(),nodeCoordinates.value(nodeId(current.get()),coordinates)));if(depth==0)raw=r;
+            if(component){
                 const bool layout=depth>0&&layoutNodes.contains(nodeId(current.get()))&&webLayoutRole(cachedRole(current.get()))&&!scrollAction(current.get());
+                require(!state(s.get(),ATSPI_STATE_DEFUNCT)&&(webHintTraverse(layout,state(s.get(),ATSPI_STATE_VISIBLE),state(s.get(),ATSPI_STATE_SHOWING))||embeddedDocument),"대상이 표시되지 않습니다");
+                auto r=transforms.value(nodeId(current.get()),QTransform::fromTranslate(offset.x(),offset.y())).mapRect(bounds(component.get(),nodeCoordinates.value(nodeId(current.get()),coordinates)));if(depth==0)raw=r;
                 auto geometry=webHintGeometry(r,clip,layout,cachedRole(current.get())=="document web");
                 clip=depth==0?geometry.target:geometry.children;require(!clip.isEmpty(),"대상이 viewport 밖에 있습니다");}
             if(depth==0){

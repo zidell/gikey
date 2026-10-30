@@ -24,6 +24,14 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     QJsonArray displays{QJsonObject{{"native",rectToJson({-1920,0,1920,1080})},{"logical",rectToJson({-1920,0,1920,1080})}},QJsonObject{{"native",rectToJson({0,0,3840,2160})},{"logical",rectToJson({0,0,1920,1080})}}};
     auto scaled=nativeToLogical({400,200,200,100},displays);require(scaled==QRectF(200,100,100,50),"DPI rectangle mapping failed");require(logicalToNative({250,125},displays)==QPointF(500,250),"DPI point mapping failed");require(nativeToLogical({-1800,100,300,50},displays)==QRectF(-1800,100,300,50),"Negative screen mapping failed");
     QJsonObject csd{{"clientBox",rectToJson({274,114,1280,800})},{"box",rectToJson({274,114,1280,800})},{"bufferBox",rectToJson({229,69,1370,890})}};
+    auto nativeWindow=csd;nativeWindow["title"]="Browser page";
+    QVector<AccessibleWindowEvidence> candidates{{"Other page",{0,0,1280,800},true,false},{"Browser page",{0,0,1280,800},true,false}};
+    require(accessibleWindowIndex(candidates,nativeWindow)==1,"Missing ACTIVE lost uniquely identified foreground window");
+    candidates.append(candidates[1]);require(accessibleWindowIndex(candidates,nativeWindow)==-2,"Identical windows were selected arbitrarily");
+    candidates[2].showing=false;require(accessibleWindowIndex(candidates,nativeWindow)==1,"Hidden window made foreground ambiguous");
+    candidates[1].box={0,0,400,300};require(accessibleWindowIndex(candidates,nativeWindow)==-1,"Wrong-size window accepted");
+    candidates[0].active=true;require(accessibleWindowIndex(candidates,nativeWindow)==0,"Explicit toolkit ACTIVE selection changed");
+    candidates[1].active=true;require(accessibleWindowIndex(candidates,nativeWindow)==-2,"Multiple ACTIVE windows accepted");
     require(accessibleWindowOffset({0,0,1370,890},csd)==QPointF(229,69),"CSD buffer origin mismatch");
     require(QRectF(45,45,1280,800).translated(accessibleWindowOffset({0,0,1370,890},csd))==rectFromJson(csd["clientBox"]),"CSD content offset incorrect");
     require(accessibleWindowOffset({0,0,1280,800},csd)==QPointF(274,114),"Client-sized root mapping changed");

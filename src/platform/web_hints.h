@@ -27,6 +27,11 @@ inline bool webHintCandidate(const QString &role,const AccessibilityCapabilities
 inline bool webHintLayout(bool inDocument,const QString &role,bool scrollBoundary){
     return inDocument&&webLayoutRole(role)&&!scrollBoundary;
 }
+// Offscreen layout boxes can have onscreen descendants (e.g. a scrolled
+// document body). Explicitly hidden nodes and actual viewports still stop us.
+inline bool webHintTraverse(bool layout,bool visible,bool showing){
+    return visible&&(showing||layout);
+}
 struct WebHintGeometry {
     QRectF target,children;
     bool descend=false;

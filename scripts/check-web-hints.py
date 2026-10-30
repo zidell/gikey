@@ -15,11 +15,11 @@ data = json.loads(result.stdout)
 names = {target["name"] for target in data.get("targets", []) if target["kind"] == "click"}
 required = {"Native button", "Custom click action", "ARIA button",
             "Visible child of empty parent", "Outside layout wrapper",
-            "Shadow button", "Frame button"}
+            "Shadow button", "Frame button", "Pagination 3"}
 missing = required - names
 unexpected = {"Covered button", "Disabled button"} & names
 if missing or unexpected:
     sys.exit(f"FAIL: missing={sorted(missing)}, unexpected={sorted(unexpected)}; "
              "keep the web-hints fixture in the foreground")
-print(f"PASS: native/custom/ARIA, overflow, shadow DOM, iframe; "
+print(f"PASS: native/custom/ARIA, overflow, offscreen-parent pagination, shadow DOM, iframe; "
       f"occluded/disabled excluded ({data['query_ms']}ms)")

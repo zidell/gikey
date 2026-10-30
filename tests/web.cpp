@@ -37,6 +37,11 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     }
     AccessibilityCapabilities focusOnly;focusOnly.enabled=focusOnly.visible=focusOnly.focusable=true;
     require(!webHintCandidate("container",focusOnly),"Focusable layout without an interaction became a hint");
+    require(webHintTraverse(true,true,false),"Offscreen layout pruned its visible descendants");
+    require(!webHintTraverse(false,true,false),"Offscreen target or viewport passed visibility checks");
+    require(!webHintTraverse(true,false,false)&&!webHintTraverse(true,false,true),"Explicitly hidden layout became traversable");
+    auto scrolledBody=webHintGeometry({0,-2000,500,500},{0,0,500,500},true);
+    require(scrolledBody.descend&&webHintGeometry({300,20,20,30},scrolledBody.children,false).target==QRectF(300,20,20,30),"Visible pagination link was clipped by offscreen body");
     auto parent=QRectF(0,0,500,500),wrapper=QRectF(10,10,20,20),outside=QRectF(100,100,60,30);
     auto layout=webHintGeometry(wrapper,parent,true);
     require(webHintGeometry(outside,layout.children,false).target==outside,"Positioned child was clipped by its layout parent");

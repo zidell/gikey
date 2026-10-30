@@ -152,12 +152,14 @@ struct Accessibility::Private {
         while(!pending.isEmpty()){
             check();auto item=pending.takeLast();++visited;auto node=item.node;BOOL enabled=FALSE,offscreen=FALSE;RECT rawRect{};CONTROLTYPEID type=0;
             checked(node->get_CachedIsEnabled(&enabled),"Enabled");checked(node->get_CachedIsOffscreen(&offscreen),"Offscreen");checked(node->get_CachedBoundingRectangle(&rawRect),"Bounds");checked(node->get_CachedControlType(&type),"ControlType");
-            if(offscreen)continue;auto raw=rect(rawRect);
+            auto raw=rect(rawRect);
             auto document=webDocument(node.Get(),type)?node:item.document;
             auto id=runtimeId(node.Get());QString semantic=document.Get()?webRole(type):role(type);
             bool scroll=scrollable(node.Get())||webDocument(node.Get(),type);
             bool boundary=scroll||(document.Get()&&type==UIA_DocumentControlTypeId);
-            auto geometry=webHintGeometry(raw,item.clip,webHintLayout(document.Get()!=nullptr,semantic,boundary),boundary);
+            bool layout=webHintLayout(document.Get()!=nullptr,semantic,boundary);
+            if(!webHintTraverse(layout,true,!offscreen))continue;
+            auto geometry=webHintGeometry(raw,item.clip,layout,boundary);
             auto clip=geometry.target;if(!geometry.descend)continue;
             auto c=capabilities(node.Get(),enabled,!offscreen);
             bool clickable=document.Get()?webHintCandidate(semantic,c):semantic!="scroll bar"&&semantic!="container"&&webHintCandidate(semantic,c);
@@ -175,12 +177,14 @@ struct Accessibility::Private {
     QJsonObject validate(const QJsonObject &w,const Target &wanted){
         foreground(w);require(observed==GetForegroundWindow()&&nodes.contains(wanted.id),"대상 캐시가 없습니다");auto stored=nodes[wanted.id];auto node=stored.element;auto current=node;
         auto clip=rectFromJson(w["nativeClientBox"]);QRectF native;int depth=0;bool reached=false,inDocument=stored.document.Get()!=nullptr;
-        while(current){check();BOOL enabled=FALSE,offscreen=FALSE;RECT bounds{};checked(current->get_CurrentIsEnabled(&enabled),"Enabled");checked(current->get_CurrentIsOffscreen(&offscreen),"Offscreen");require(!offscreen,"대상이 화면 밖에 있습니다");checked(current->get_CurrentBoundingRectangle(&bounds),"Bounds");auto r=rect(bounds);
+        while(current){check();BOOL enabled=FALSE,offscreen=FALSE;RECT bounds{};checked(current->get_CurrentIsEnabled(&enabled),"Enabled");checked(current->get_CurrentIsOffscreen(&offscreen),"Offscreen");checked(current->get_CurrentBoundingRectangle(&bounds),"Bounds");auto r=rect(bounds);
             CONTROLTYPEID type=0;checked(current->get_CurrentControlType(&type),"ControlType");
             if(depth==0){require(enabled&&type==stored.type&&matchesTargetLabel(wanted,name(current.Get(),false))&&runtimeId(current.Get())==wanted.id,"대상이 변경되었습니다");native=r;
                 if(wanted.kind=="click"&&stored.document.Get()){auto c=capabilities(current.Get(),enabled,!offscreen,false);require(webHintCandidate(webRole(type),c)&&c.interactionClass()==stored.capabilities.interactionClass(),"대상의 상호작용 방식이 변경되었습니다");}}
             bool boundary=scrollable(current.Get(),false)||(inDocument&&type==UIA_DocumentControlTypeId);
-            auto geometry=webHintGeometry(r,clip,depth>0&&webHintLayout(inDocument,webRole(type),boundary),boundary);
+            bool layout=depth>0&&webHintLayout(inDocument,webRole(type),boundary);
+            require(webHintTraverse(layout,true,!offscreen),"대상이 화면 밖에 있습니다");
+            auto geometry=webHintGeometry(r,clip,layout,boundary);
             clip=depth==0?geometry.target:geometry.children;require(!clip.isEmpty(),"대상이 viewport 밖에 있습니다");
             if(stored.document.Get()){BOOL document=FALSE;checked(automation->CompareElements(current.Get(),stored.document.Get(),&document),"Compare document");if(document)inDocument=false;}
             BOOL same=FALSE;checked(automation->CompareElements(current.Get(),root.Get(),&same),"CompareElements");if(same){reached=true;break;}

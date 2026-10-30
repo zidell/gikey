@@ -46,6 +46,22 @@ inline QPointF accessibleWindowOffset(const QRectF &root,const QJsonObject &wind
     throw std::runtime_error("접근성 좌표와 활성 창 배율이 일치하지 않습니다");
 }
 
+// Some Wayland toolkits omit ACTIVE for every window. Match the compositor's
+// foreground PID (in the adapter), exact caption and measured dimensions; never
+// choose an arbitrary window when two candidates have the same identity.
+struct AccessibleWindowEvidence {QString title;QRectF box;bool showing=false,active=false;};
+inline int accessibleWindowIndex(const QVector<AccessibleWindowEvidence> &windows,const QJsonObject &native){
+    int chosen=-1,count=0;
+    for(int i=0;i<windows.size();++i)if(windows[i].showing&&windows[i].active){chosen=i;++count;}
+    if(count)return count==1?chosen:-2;
+    auto title=native["title"].toString();if(title.isEmpty())return -1;
+    for(int i=0;i<windows.size();++i){auto &w=windows[i];if(!w.showing||w.title!=title)continue;
+        try{accessibleWindowOffset(w.box,native);}catch(const std::exception &){continue;}
+        chosen=i;++count;
+    }
+    return count>1?-2:chosen;
+}
+
 // Embedded renderers may only expose window-local positions on Wayland.
 // Anchor their viewport to the measured host slot after uniform-scale checks.
 inline QTransform localDocumentToViewport(const QRectF &document,const QRectF &viewport){
