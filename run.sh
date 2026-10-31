@@ -18,13 +18,16 @@ for option in "$@"; do
             exec "$gikey_build_dir/gikey" "$@" ;;
     esac
 done
+if [ "${1:-}" = "--build-only" ]; then exit 0; fi
 # Keep the tray process outside the build terminal/tool process lifetime.
 # A separate transient unit also leaves diagnostic invocations independent.
 if command -v systemd-run >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
     exec systemd-run --user --collect --quiet \
         --unit="gikey-runtime-$(date +%s)-$$" \
+        --service-type=exec \
         --working-directory="$project_dir" \
         --property=Restart=on-failure --property=RestartSec=2 \
         "$gikey_build_dir/gikey" --replace "$@"
 fi
-nohup "$gikey_build_dir/gikey" --replace "$@" </dev/null >/dev/null 2>&1 &
+echo 'A user systemd session is required to launch Gikey independently; the running app was left intact.' >&2
+exit 1

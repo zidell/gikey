@@ -56,8 +56,23 @@ try {
     }
     $launchArgs = @('--replace', '--config', (Join-Path $projectDir 'config.toml')) + @($AppArgs | Where-Object { $null -ne $_ })
     $commandLine = ($launchArgs | ForEach-Object { & $quoteArg $_ }) -join ' '
-    $started = Start-Process -FilePath (Join-Path $runtime 'gikey.exe') -ArgumentList $commandLine -WindowStyle Hidden -PassThru
-    if ($started.WaitForExit(1000)) { throw "Gikey exited during startup (code $($started.ExitCode))." }
+    # Explorer owns the launch, outside the agent's Windows job object.
+    $shortcut = Join-Path $runtime 'Gikey.lnk'
+    $shell = New-Object -ComObject WScript.Shell
+    $link = $shell.CreateShortcut($shortcut)
+    $link.TargetPath = Join-Path $runtime 'gikey.exe'
+    $link.Arguments = $commandLine
+    $link.WorkingDirectory = $runtime
+    $link.WindowStyle = 7
+    $link.Save()
+    Start-Process explorer.exe -ArgumentList ('"' + $shortcut + '"')
+    $started = $null
+    for ($attempt = 0; $attempt -lt 100; $attempt++) {
+        $started = Get-Process gikey -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Join-Path $runtime 'gikey.exe') } | Select-Object -First 1
+        if ($started) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $started) { throw 'Explorer did not start Gikey; inspect the app log.' }
     Write-Host "Gikey running: PID $($started.Id) · $runtime"
 } finally {
     $resolvedStaging = [IO.Path]::GetFullPath($staging)
