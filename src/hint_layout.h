@@ -34,6 +34,19 @@ inline QVector<bool> nestedControlAnchors(const QVector<QRectF> &targets,const Q
     for(int i=0;i<parents.size();++i)centered[i]=parents[i]>=0;
     return centered;
 }
+// Toolbar controls in one row expose different hit sizes (34, 28, 24pt), so
+// badges anchored to each top edge form a ragged line. Align badges whose
+// controls share a vertical center to the highest of them.
+inline void alignHintRows(QVector<QRectF> &labels,const QVector<QRectF> &targets,const QVector<bool> &eligible,double tolerance=3){
+    QVector<int> order;for(int i=0;i<labels.size();++i)if(eligible.value(i))order.append(i);
+    std::sort(order.begin(),order.end(),[&](int a,int b){return targets[a].center().y()<targets[b].center().y();});
+    for(int start=0;start<order.size();){
+        int end=start+1;while(end<order.size()&&targets[order[end]].center().y()-targets[order[end-1]].center().y()<=tolerance)++end;
+        double top=labels[order[start]].top();for(int k=start;k<end;++k)top=std::min(top,labels[order[k]].top());
+        for(int k=start;k<end;++k)labels[order[k]].moveTop(top);
+        start=end;
+    }
+}
 // Keep a container and its independent child's labels at their own controls.
 // Some providers expose close buttons as children, others as contained siblings.
 inline QVector<QRectF> separateNestedHintLabels(QVector<QRectF> labels,const QVector<QRectF> &targets,const QVector<bool> &clicks,const QRectF &viewport){

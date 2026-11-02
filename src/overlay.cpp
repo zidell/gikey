@@ -52,7 +52,7 @@ void Overlay::displayCoordinates(const QRectF &region,const QVector<Target> &cel
 void Overlay::rebuildLabels(){
     layout=std::make_unique<LabelLayout>();layout->screen=screen->geometry();layout->size=size();
     auto origin=layout->screen.topLeft();QPointF offset(-origin.x(),-origin.y());
-    auto font=hintFont(cfg.fontSize);QVector<QRectF> desired,boxes;QVector<bool> clicks;
+    auto font=hintFont(cfg.fontSize);QVector<QRectF> desired,boxes;QVector<bool> clicks,rowControl;
     for(int i=0;i<targets.size();++i){
         auto &t=targets[i];if(!QRectF(layout->screen).intersects(t.box))continue;
         LabelLayout::Label label;label.target=i;label.text=t.code.toUpper();double inkWidth=0;
@@ -64,14 +64,16 @@ void Overlay::rebuildLabels(){
         double x=scroll?r.right()-tw-3:r.left(),y=r.top();
         if(compact){x=r.center().x()-tw/2;y=std::min(r.top()-th/2,r.center().y()-2-th);}
         desired.append({std::clamp(x,0.,std::max(0.,width()-tw)),std::clamp(y,0.,std::max(0.,height()-th)),tw,th});
-        boxes.append(r);clicks.append(!scroll);layout->labels.append(std::move(label));
+        boxes.append(r);clicks.append(!scroll);rowControl.append(!scroll&&t.role!="terminal pane frame"&&r.height()<=40&&(compact||t.role.contains("button")));layout->labels.append(std::move(label));
     }
     auto centered=nestedControlAnchors(boxes,clicks);
     for(int i=0;i<desired.size();++i)if(centered[i]){
         desired[i].moveCenter(boxes[i].center());
         desired[i].moveLeft(std::clamp(desired[i].left(),0.,std::max(0.,width()-desired[i].width())));
         desired[i].moveTop(std::clamp(desired[i].top(),0.,std::max(0.,height()-desired[i].height())));
+        rowControl[i]=false;
     }
+    alignHintRows(desired,boxes,rowControl);
     layout->groups=groupHintLabels(separateNestedHintLabels(desired,boxes,clicks,rect()),boxes,rect(),centered);layoutDirty=false;
 }
 void Overlay::paintEvent(QPaintEvent *){

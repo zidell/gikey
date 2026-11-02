@@ -38,6 +38,15 @@ int main(int argc,char **argv){
         check(separated[2].center()==nestedTargets[2].center(),"Right-close row hint was not placed inside its own row");
         check(groupHintLabels(separated,nestedTargets,{0,0,800,600}).size()==4,"Title and close hints still share the close anchor");
         auto scrollLabels=separateNestedHintLabels(nestedLabels,nestedTargets,{false,true,true,true},{0,0,800,600});
+        {   // Chrome toolbar: back (34pt), site info (24pt), extension (34pt) share a row; a lower row stays apart.
+            QVector<QRectF> rowTargets{{397,209,34,34},{517,214,24,24},{1900,209,34,34},{397,300,24,24}};
+            QVector<QRectF> rowLabels{{400,198,28,22},{515,202,28,22},{1903,198,28,22},{395,288,28,22}};
+            alignHintRows(rowLabels,rowTargets,{true,true,true,true});
+            check(rowLabels[0].top()==198&&rowLabels[1].top()==198&&rowLabels[2].top()==198,"Toolbar row hints not aligned");
+            check(rowLabels[1].left()==515&&rowLabels[3].top()==288,"Row alignment moved a hint sideways or merged another row");
+            QVector<QRectF> skipped{{400,198,28,22},{515,202,28,22}};alignHintRows(skipped,{{397,209,34,34},{517,214,24,24}},{true,false});
+            check(skipped[1].top()==202,"Ineligible hint was aligned");
+        }
         check(scrollLabels[0]==nestedLabels[0],"Scroll label was repositioned as a click container");
         auto clipped=separateNestedHintLabels({{0,80,24,18},{0,78,24,18}},{{-1000,80,1500,28},{0,85,18,18}},{true,true},{0,0,800,600});
         check(QRectF(0,0,800,600).contains(clipped[0]),"Partially visible container moved its label offscreen");
