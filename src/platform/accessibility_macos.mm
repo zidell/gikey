@@ -72,7 +72,7 @@ struct Accessibility::Private {
     QHash<QString,Stored> nodes;
     TerminalPaneSnapshot terminalPanes;
     QElapsedTimer timer;
-    int budget=1000,visited=0;
+    int budget=1000,visited=0,pruned=0;
     Private():system(AXUIElementCreateSystemWide()){AXUIElementSetMessagingTimeout(system.get(),.12f);}
     void check(){require(timer.elapsed()<budget&&visited<5000,"macOS 접근성 조회 제한에 도달했습니다");}
     bool hit(const Stored &stored,const QRectF &box){
@@ -134,7 +134,7 @@ struct Accessibility::Private {
         QVector<CFRef<AXUIElementRef>> chain;CFRef<AXUIElementRef> document;
         bool reached=false,text=false,allowed=true;QStringList roles;
         auto unavailable=[&](const QString &reason){return QJsonObject{{"safe",false},{"reason",reason},{"focusRole",roles.value(0)},{"focusPath",QJsonArray::fromStringList(roles)}};};
-        for(int depth=0;node&&depth<40;++depth){
+        for(int depth=0;node&&depth<=accessibilityMaxDepth;++depth){
             check();++visited;
             if(axBool(node.get(),kAXHiddenAttribute,false))return unavailable("hidden-node");
             auto role=axText(node.get(),kAXRoleAttribute);
@@ -163,7 +163,7 @@ struct Accessibility::Private {
             check();if(!page.contains(candidate))continue;AXUIElementRef hit=nullptr;
             if(AXUIElementCopyElementAtPosition(system.get(),candidate.x(),candidate.y(),&hit)!=kAXErrorSuccess||!hit)continue;
             auto current=CFRef<AXUIElementRef>(hit);
-            for(int depth=0;current&&depth<30;++depth){
+            for(int depth=0;current&&depth<accessibilityMaxDepth;++depth){
                 check();if(CFEqual(current.get(),document.get())){point=candidate;found=true;break;}
                 auto role=axText(current.get(),kAXRoleAttribute);
                 if(role=="AXScrollArea"||role=="AXScrollBar"||role=="AXWebArea")break;
@@ -193,14 +193,14 @@ struct Accessibility::Private {
             auto clip=geometry.target;if(!geometry.descend)continue;
             auto children=axAttribute(node.get(),kAXVisibleChildrenAttribute);bool viaVisible=bool(children);if(!children)children=axAttribute(node.get(),kAXChildrenAttribute);
             CFArrayRef array=children&&CFGetTypeID(children.get())==CFArrayGetTypeID()?(CFArrayRef)children.get():nullptr;
-            CFIndex count=array?CFArrayGetCount(array):0;require(count<=1500&&(item.depth<40||count==0),"macOS 접근성 트리 크기 제한");
+            CFIndex total=array?CFArrayGetCount(array):0,count=accessibilityChildBudget(item.depth,int(total),pruned);
             QString id=QString::number(w["pid"].toInt())+":"+item.path;
             auto childClip=role=="AXScrollArea"?viewport(node.get(),geometry.children):geometry.children;
             auto ancestors=item.ancestors;ancestors.append(id);
             // Optional metadata on this node must not discard its known children.
             for(CFIndex i=count;i>0;--i){auto value=CFArrayGetValueAtIndex(array,i-1);if(CFGetTypeID(value)==AXUIElementGetTypeID())pending.append({CFRef<AXUIElementRef>((AXUIElementRef)CFRetain(value)),item.path+"/"+QString::number(i-1),ancestors,childClip,item.depth+1,document,role,viaVisible});}
             if(axBool(node.get(),kAXEnabledAttribute,true)&&!raw.isEmpty()&&clip.width()>=3&&clip.height()>=3){
-                auto c=capabilities(node.get(),true,true,count>0,item.depth==0);bool click=document?webHintCandidate(webRole(role),c):isClickCandidate(c),scroll=role=="AXScrollArea";
+                auto c=capabilities(node.get(),true,true,total>0,item.depth==0);bool click=document?webHintCandidate(webRole(role),c):isClickCandidate(c),scroll=role=="AXScrollArea";
                 invokable+=c.invokable;selectable+=c.selectable;editable+=c.editable;adjustable+=c.adjustable;focusable+=c.focusable;
                 structuralFocus+=c.focusable&&(c.hasChildren||c.root)&&!c.invokable&&!c.selectable&&!c.editable&&!c.adjustable;
                 if(click||scroll){
@@ -214,7 +214,7 @@ struct Accessibility::Private {
             } catch(const AXInvalidElement &e) {if(item.depth==0)throw;++stale;if(staleNodes.size()<32)staleNodes.append(QJsonObject{{"path",item.path},{"attribute",e.attribute},{"parent_role",item.parentRole},{"children_attribute",item.visibleChildren?"AXVisibleChildren":"AXChildren"},{"identity",QString::number(CFHash(node.get()))}});}
         }
         require(CFEqual(root.get(),currentRoot(w).get()),"활성 창이 변경되었습니다");QJsonArray result;for(auto &t:targets){auto stored=nodes[t.id];if(t.kind=="click"&&stored.document&&!hit(stored,t.box))continue;result.append(t.json());}
-        return {{"targets",result},{"visited",visited},{"query_ms",timer.elapsed()},{"diagnostics",QJsonObject{{"invokable",invokable},{"selectable",selectable},{"editable",editable},{"adjustable",adjustable},{"focusable",focusable},{"structural_focus_excluded",structuralFocus},{"click_targets",clicks},{"stale_elements",stale},{"stale_nodes",staleNodes}}}};
+        return {{"targets",result},{"visited",visited},{"query_ms",timer.elapsed()},{"diagnostics",QJsonObject{{"invokable",invokable},{"selectable",selectable},{"editable",editable},{"adjustable",adjustable},{"focusable",focusable},{"structural_focus_excluded",structuralFocus},{"click_targets",clicks},{"stale_elements",stale},{"pruned_subtrees",pruned},{"stale_nodes",staleNodes}}}};
     }
     QJsonObject validate(const QJsonObject &w,const Target &wanted){
         require(nodes.contains(wanted.id)&&root&&CFEqual(root.get(),currentRoot(w).get()),"대상의 활성 창이 변경되었습니다");auto stored=nodes[wanted.id];auto node=stored.node,current=node;auto clip=rectFromJson(w["clientBox"]);QRectF raw;int depth=0;bool reached=false,inDocument=bool(stored.document);
@@ -237,7 +237,7 @@ struct Accessibility::Private {
             }
             if(stored.document&&CFEqual(current.get(),stored.document.get()))inDocument=false;
             if(CFEqual(current.get(),root.get())){reached=true;break;}
-            auto parent=axAttribute(current.get(),kAXParentAttribute);require(parent&&CFGetTypeID(parent.get())==AXUIElementGetTypeID(),"대상 부모를 확인하지 못했습니다");current=CFRef<AXUIElementRef>((AXUIElementRef)CFRetain(parent.get()));require(++depth<=40,"대상 부모 조회 제한");
+            auto parent=axAttribute(current.get(),kAXParentAttribute);require(parent&&CFGetTypeID(parent.get())==AXUIElementGetTypeID(),"대상 부모를 확인하지 못했습니다");current=CFRef<AXUIElementRef>((AXUIElementRef)CFRetain(parent.get()));require(++depth<=accessibilityMaxDepth,"대상 부모 조회 제한");
         }
         require(reached,"대상이 원래 창에 속하지 않습니다");auto now=raw.intersected(clip);require(std::abs(now.x()-wanted.box.x())<=2&&std::abs(now.y()-wanted.box.y())<=2&&std::abs(now.width()-wanted.box.width())<=2&&std::abs(now.height()-wanted.box.height())<=2,"대상이 이동했습니다");
         if(wanted.kind=="click"&&stored.document)require(hit(stored,now),"대상이 다른 요소에 가려졌습니다");
@@ -246,4 +246,4 @@ struct Accessibility::Private {
 };
 Accessibility::Accessibility():d(std::make_unique<Private>()){}
 Accessibility::~Accessibility()=default;
-QJsonObject Accessibility::request(const QJsonObject &r){@autoreleasepool{try{d->timer.start();d->visited=0;d->budget=r["budget_ms"].toInt(1000);auto w=r["window"].toObject();if(r["operation"]=="web-context")return d->webContext(w);auto wanted=Target::fromJson(r["wanted"].toObject());if(terminalViewport(w)&&(!r.contains("wanted")||wanted.id.startsWith("native-terminal")))return d->terminal(w,r);if(r.contains("wanted"))return d->validate(w,wanted);return d->collect(w);}catch(const std::exception &e){return {{"error",QString::fromUtf8(e.what())}};}}}
+QJsonObject Accessibility::request(const QJsonObject &r){@autoreleasepool{try{d->timer.start();d->visited=0;d->pruned=0;d->budget=r["budget_ms"].toInt(1000);auto w=r["window"].toObject();if(r["operation"]=="web-context")return d->webContext(w);auto wanted=Target::fromJson(r["wanted"].toObject());if(terminalViewport(w)&&(!r.contains("wanted")||wanted.id.startsWith("native-terminal")))return d->terminal(w,r);if(r.contains("wanted"))return d->validate(w,wanted);return d->collect(w);}catch(const std::exception &e){return {{"error",QString::fromUtf8(e.what())}};}}}

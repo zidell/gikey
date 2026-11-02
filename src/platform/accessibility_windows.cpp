@@ -70,7 +70,7 @@ struct Accessibility::Private {
     QHash<QString,Stored> nodes;
     HWND observed=nullptr;
     QElapsedTimer timer;
-    int budget=1000,visited=0;
+    int budget=1000,visited=0,pruned=0;
     Private(){
         HRESULT hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);checked(hr,"CoInitializeEx MTA");comOwned=true;
         try{
@@ -102,7 +102,7 @@ struct Accessibility::Private {
         auto focusId=runtimeId(focus.Get());auto node=focus;
         bool reached=false,text=false,allowed=true;QStringList roles;QVector<ComPtr<IUIAutomationElement>> chain;
         auto unavailable=[&](QString reason){return QJsonObject{{"safe",false},{"reason",reason},{"focusRole",roles.value(0)},{"focusPath",QJsonArray::fromStringList(roles)}};};
-        for(int depth=0;node&&depth<40;++depth){
+        for(int depth=0;node&&depth<=accessibilityMaxDepth;++depth){
             check();++visited;CONTROLTYPEID type=0;BOOL offscreen=FALSE,enabled=FALSE;
             checked(node->get_CurrentControlType(&type),"Focus type");checked(node->get_CurrentIsOffscreen(&offscreen),"Focus visibility");checked(node->get_CurrentIsEnabled(&enabled),"Focus enabled");
             // A clicked body control can retain keyboard focus after scrolling
@@ -131,7 +131,7 @@ struct Accessibility::Private {
         QPointF point;bool found=false;
         for(auto candidate:webScrollPoints(page)){
             check();ComPtr<IUIAutomationElement> current;POINT p{LONG(std::lround(candidate.x())),LONG(std::lround(candidate.y()))};checked(automation->ElementFromPoint(p,&current),"Web scroll hit");
-            for(int depth=0;current&&depth<30;++depth){
+            for(int depth=0;current&&depth<accessibilityMaxDepth;++depth){
                 check();BOOL same=FALSE;checked(automation->CompareElements(current.Get(),document.Get(),&same),"Scroll document");if(same){point=candidate;found=true;break;}
                 CONTROLTYPEID type=0;checked(current->get_CurrentControlType(&type),"Scroll type");if(type==UIA_DocumentControlTypeId||type==UIA_ScrollBarControlTypeId||scrollable(current.Get(),false))break;
                 ComPtr<IUIAutomationElement> parent;checked(walker->GetParentElement(current.Get(),&parent),"Scroll parent");current=parent;
@@ -169,10 +169,10 @@ struct Accessibility::Private {
                 if(clickable)targets.append(t);
                 if(scroll){t.kind="scroll";t.role=semantic;targets.append(t);}
             }
-            ComPtr<IUIAutomationElementArray> children;checked(node->FindAllBuildCache(TreeScope_Children,condition.Get(),cache.Get(),&children),"Children");int count=0;checked(children->get_Length(&count),"Child count");require(count<=1500&&(item.depth<40||!count),"UIA 트리 크기 제한");
+            ComPtr<IUIAutomationElementArray> children;checked(node->FindAllBuildCache(TreeScope_Children,condition.Get(),cache.Get(),&children),"Children");int count=0;checked(children->get_Length(&count),"Child count");count=accessibilityChildBudget(item.depth,count,pruned);
             auto ancestors=item.ancestors;ancestors.append(id);for(int i=count-1;i>=0;--i){ComPtr<IUIAutomationElement> child;checked(children->GetElement(i,&child),"Child");pending.append({child,ancestors,geometry.children,item.depth+1,document});}
         }
-        foreground(w);QJsonArray out;for(auto &t:targets){auto stored=nodes[t.id];if(t.kind=="click"&&stored.document.Get()&&!hit(stored,t.box,w))continue;out.append(t.json());}return {{"targets",out},{"visited",visited},{"query_ms",timer.elapsed()}};
+        foreground(w);QJsonArray out;for(auto &t:targets){auto stored=nodes[t.id];if(t.kind=="click"&&stored.document.Get()&&!hit(stored,t.box,w))continue;out.append(t.json());}return {{"targets",out},{"visited",visited},{"pruned_subtrees",pruned},{"query_ms",timer.elapsed()}};
     }
     QJsonObject validate(const QJsonObject &w,const Target &wanted){
         foreground(w);require(observed==GetForegroundWindow()&&nodes.contains(wanted.id),"대상 캐시가 없습니다");auto stored=nodes[wanted.id];auto node=stored.element;auto current=node;
@@ -188,7 +188,7 @@ struct Accessibility::Private {
             clip=depth==0?geometry.target:geometry.children;require(!clip.isEmpty(),"대상이 viewport 밖에 있습니다");
             if(stored.document.Get()){BOOL document=FALSE;checked(automation->CompareElements(current.Get(),stored.document.Get(),&document),"Compare document");if(document)inDocument=false;}
             BOOL same=FALSE;checked(automation->CompareElements(current.Get(),root.Get(),&same),"CompareElements");if(same){reached=true;break;}
-            ComPtr<IUIAutomationElement> parent;checked(walker->GetParentElement(current.Get(),&parent),"Parent");current=parent;require(++depth<=40,"대상 부모 조회 제한");
+            ComPtr<IUIAutomationElement> parent;checked(walker->GetParentElement(current.Get(),&parent),"Parent");current=parent;require(++depth<=accessibilityMaxDepth,"대상 부모 조회 제한");
         }
         require(reached,"대상의 창이 변경되었습니다");auto now=nativeToLogical(native.intersected(clip),w["displays"].toArray());
         require(std::abs(now.x()-wanted.box.x())<=2&&std::abs(now.y()-wanted.box.y())<=2&&std::abs(now.width()-wanted.box.width())<=2&&std::abs(now.height()-wanted.box.height())<=2,"대상이 이동했습니다");
@@ -198,4 +198,4 @@ struct Accessibility::Private {
 };
 Accessibility::Accessibility():d(std::make_unique<Private>()){}
 Accessibility::~Accessibility()=default;
-QJsonObject Accessibility::request(const QJsonObject &r){try{d->timer.start();d->visited=0;d->budget=r["budget_ms"].toInt(1000);auto w=r["window"].toObject();if(r["operation"]=="web-context")return d->webContext(w);if(r.contains("wanted"))return d->validate(w,Target::fromJson(r["wanted"].toObject()));return d->collect(w);}catch(const std::exception &e){return {{"error",QString::fromUtf8(e.what())}};}}
+QJsonObject Accessibility::request(const QJsonObject &r){try{d->timer.start();d->visited=0;d->pruned=0;d->budget=r["budget_ms"].toInt(1000);auto w=r["window"].toObject();if(r["operation"]=="web-context")return d->webContext(w);if(r.contains("wanted"))return d->validate(w,Target::fromJson(r["wanted"].toObject()));return d->collect(w);}catch(const std::exception &e){return {{"error",QString::fromUtf8(e.what())}};}}

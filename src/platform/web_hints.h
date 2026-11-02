@@ -3,6 +3,17 @@
 #include "core.h"
 #include <QStringList>
 
+// Shared accessibility tree bounds. A subtree past them is pruned, never
+// fatal: one deep wrapper chain (Google's AI overview sits past depth 40 from
+// the window) must not discard every hint on the page. The node and time
+// budgets still bound the whole query.
+constexpr int accessibilityMaxDepth=128,accessibilityMaxChildren=1500;
+inline int accessibilityChildBudget(int depth,int count,int &pruned){
+    if(count>0&&depth>=accessibilityMaxDepth){++pruned;return 0;}
+    if(count>accessibilityMaxChildren){++pruned;return accessibilityMaxChildren;}
+    return count;
+}
+
 // Vimium's LocalHints considers explicit click handlers as well as native/ARIA
 // roles. Chromium exports the equivalent default-action verb through AT-SPI.
 // doDefault/showContextMenu are exposed on noninteractive nodes too.
@@ -49,10 +60,10 @@ template<class Node,class Valid,class Same,class Parent,class Check>
 bool webHintHit(Node target,Node hit,Node document,Valid valid,Same same,Parent parent,Check check){
     if(!valid(target)||!valid(hit)||!valid(document))return false;
     auto initial=hit;
-    for(int depth=0;valid(hit)&&depth<40;++depth){
+    for(int depth=0;valid(hit)&&depth<accessibilityMaxDepth;++depth){
         check();if(same(hit,target))return true;if(same(hit,document))break;hit=parent(hit);
     }
-    for(int depth=0;valid(target)&&depth<40;++depth){
+    for(int depth=0;valid(target)&&depth<accessibilityMaxDepth;++depth){
         check();if(same(target,initial))return true;if(same(target,document))break;target=parent(target);
     }
     return false;

@@ -55,9 +55,15 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     auto ancestor=[](int node){switch(node){case 2:return 5;case 3:return 2;case 4:case 5:return 1;default:return 0;}};
     auto budget=[]{};
     require(webHintHit(2,2,1,valid,equal,ancestor,budget)&&webHintHit(2,3,1,valid,equal,ancestor,budget),"Target/descendant hit rejected");
+    {int pruned=0;
+        // Google's AI overview nests past depth 40 from the window; that alone must not abort collection.
+        require(accessibilityChildBudget(45,3,pruned)==3&&pruned==0,"Moderately deep web subtree pruned");
+        require(accessibilityChildBudget(accessibilityMaxDepth,3,pruned)==0&&pruned==1,"Over-deep subtree not pruned");
+        require(accessibilityChildBudget(accessibilityMaxDepth,0,pruned)==0&&pruned==1,"Leaf counted as pruned");
+        require(accessibilityChildBudget(2,4000,pruned)==accessibilityMaxChildren&&pruned==2,"Oversized child list not clamped");}
     require(webHintHit(2,5,1,valid,equal,ancestor,budget)&&webHintHit(2,1,1,valid,equal,ancestor,budget),"Containing provider hit rejected");
     require(!webHintHit(2,4,1,valid,equal,ancestor,budget)&&!webHintHit(2,6,1,valid,equal,ancestor,budget)&&!webHintHit(2,0,1,valid,equal,ancestor,budget),"Sibling, unrelated or missing hit authorized a click");
-    int checks=0;require(!webHintHit(2,4,1,valid,equal,[](int n){return n;},[&]{++checks;})&&checks<=80,"Cyclic provider ancestry did not terminate");
+    int checks=0;require(!webHintHit(2,4,1,valid,equal,[](int n){return n;},[&]{++checks;})&&checks<=2*accessibilityMaxDepth,"Cyclic provider ancestry did not terminate");
     for(auto id:{"google-chrome","chrome-videostew.com__-Default","com.google.Chrome","com.google.Chrome.app.abcdefghijklmnop","org.chromium.Chromium.app.abcdefghijklmnop","chrome.exe"})require(chromiumWebIdentity(id),"Cross-OS Chromium/PWA identity omitted");
     for(auto id:{"unknown-browser","com.google.chrome.app.","chrome--Default","chrome-app-"})require(!chromiumWebIdentity(id),"Malformed browser identity accepted");
     require(webKeyAction("f")==WebKeyAction::Down&&webKeyAction("d")==WebKeyAction::Up,"Default D/F web scroll bindings incorrect");

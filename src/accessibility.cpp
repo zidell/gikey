@@ -161,7 +161,7 @@ struct Accessibility::Private {
     AtspiCoordType coordinates=ATSPI_COORD_TYPE_SCREEN;
     QRectF nodeBounds(AtspiComponent *component){return bounds(component,coordinates);}
     QElapsedTimer timer;
-    int budget=1000,visited=0;
+    int budget=1000,visited=0,pruned=0;
     qint64 metadataNs=0,geometryNs=0,actionNs=0;
     QJsonObject profile(){QJsonObject roles;for(auto &role:roleCache)roles[role]=roles[role].toInt()+1;return {{"visited",visited},{"roles",roles},{"metadata_ms",metadataNs/1000000},{"geometry_ms",geometryNs/1000000},{"actions_ms",actionNs/1000000},{"elapsed_ms",timer.elapsed()}};}
     QJsonObject preparedWindow;
@@ -247,7 +247,7 @@ struct Accessibility::Private {
     struct DocumentViewport {QRectF box;QTransform transform;AtspiCoordType type=ATSPI_COORD_TYPE_SCREEN;};
     QVector<Ref<AtspiAccessible>> documentChain(AtspiAccessible *document){
         QVector<Ref<AtspiAccessible>> chain;auto current=owned(static_cast<AtspiAccessible*>(g_object_ref(document)));
-        for(int depth=0;current&&depth<40;++depth){
+        for(int depth=0;current&&depth<=accessibilityMaxDepth;++depth){
             check();chain.prepend(current);if(nodeId(current.get())==nodeId(root.get()))return chain;
             current=cachedParent(current.get());
         }
@@ -361,7 +361,7 @@ struct Accessibility::Private {
             QStringList ids;QVector<QStringList> ancestry;
             for(auto &match:matches){
                 ids.append(nodeId(match.get()));QStringList parents;auto current=match;
-                for(int depth=0;current&&depth<40;++depth){
+                for(int depth=0;current&&depth<=accessibilityMaxDepth;++depth){
                     check();current=cachedParent(current.get());
                     if(!current)break;auto id=nodeId(current.get());if(parents.contains(id))break;parents.append(id);
                     if(id==nodeId(root.get()))break;
@@ -376,7 +376,7 @@ struct Accessibility::Private {
         auto node=matches[0];
         auto focusId=nodeId(node.get());QVector<Ref<AtspiAccessible>> chain;Ref<AtspiAccessible> document;bool reached=false;
         if(implicitBody){chain=bodyChain;document=node;reached=true;}
-        for(int depth=0;!implicitBody&&node&&depth<=40;++depth){check();++visited;atspi_accessible_clear_cache_single(node.get());auto states=owned(atspi_accessible_get_state_set(node.get()));auto role=cachedRole(node.get());
+        for(int depth=0;!implicitBody&&node&&depth<=accessibilityMaxDepth;++depth){check();++visited;atspi_accessible_clear_cache_single(node.get());auto states=owned(atspi_accessible_get_state_set(node.get()));auto role=cachedRole(node.get());
             // A clicked link/group may retain focus after scrolling offscreen.
             // SHOWING describes viewport visibility, not keyboard ownership.
             // Only the active document/root must remain visible; a defunct
@@ -398,7 +398,7 @@ struct Accessibility::Private {
         auto documentComponent=owned(atspi_accessible_get_component_iface(document.get()));require(bool(documentComponent),"웹 문서 좌표가 없습니다");
         for(auto point:webScrollPoints(viewport)){
             check();auto nativePoint=transform.inverted().map(point);auto hit=owned(checked([&](GError **e){return atspi_component_get_accessible_at_point(documentComponent.get(),qRound(nativePoint.x()),qRound(nativePoint.y()),webType,e);}));
-            for(int depth=0;hit&&depth<25;++depth){check();auto role=cachedRole(hit.get());if(nodeId(hit.get())==nodeId(document.get())){scrollPoint=point;pointFound=true;break;}
+            for(int depth=0;hit&&depth<accessibilityMaxDepth;++depth){check();auto role=cachedRole(hit.get());if(nodeId(hit.get())==nodeId(document.get())){scrollPoint=point;pointFound=true;break;}
                 if(role=="scroll pane"||role=="scroll bar"||role=="document web")break;
                 if(auto action=owned(atspi_accessible_get_action_iface(hit.get()))){auto count=checked([&](GError **e){return atspi_action_get_n_actions(action.get(),e);});bool nestedScroll=false;for(int i=2;i<std::min(count,16);++i){auto text=checked([&](GError **e){return atspi_action_get_action_name(action.get(),i,e);});auto name=QString::fromUtf8(text);g_free(text);if(name.startsWith("scroll")){nestedScroll=true;break;}}if(nestedScroll)break;}
                 hit=cachedParent(hit.get());
@@ -449,7 +449,7 @@ struct Accessibility::Private {
                     auto current=owned(static_cast<AtspiAccessible*>(g_object_ref(raw)));int depth=0;
                     while(current&&nodeId(current.get())!=rootId){check();auto id=nodeId(current.get());if(attached.contains(id))break;
                         auto parent=cachedParent(current.get());require(bool(parent),"접근성 후보의 창을 확인하지 못했습니다");
-                        branches[nodeId(parent.get())].append(current);attached.insert(id);current=parent;require(++depth<=40,"접근성 후보 부모 조회 제한");
+                        branches[nodeId(parent.get())].append(current);attached.insert(id);current=parent;require(++depth<=accessibilityMaxDepth,"접근성 후보 부모 조회 제한");
                     }
                 }
                 if(standardOnly){
@@ -584,7 +584,7 @@ struct Accessibility::Private {
             // subtree live instead of assuming the batch was exhaustive.
             const bool liveTree=item.liveTree||role=="filler"||role=="embedded";
             const bool useBatch=batched&&!liveTree;
-            int count=useBatch?branches.value(id).size():childCount(node.get());require(count<=1500&&(item.depth<40||!count),"접근성 트리 크기 제한");
+            int count=accessibilityChildBudget(item.depth,useBatch?branches.value(id).size():childCount(node.get()),pruned);
             for(int i=count-1;i>=0;--i){auto c=useBatch?branches.value(id)[i]:child(node.get(),i);if(c){auto ancestors=item.ancestors;ancestors.append(id);pending.append({c,ancestors,scrollChain,item.depth+1,childClip,transform,item.insideDocument||role=="document web",document,liveTree,item.remoteTree||remoteBridge});}}
         }
         // Virtualized item views can mark all children showing while returning
@@ -614,7 +614,7 @@ struct Accessibility::Private {
             result.append(t.json());
         }
         logEvent("atspi.web_hints",{{"occluded",occluded},{"custom_actions",customActions.size()}},"debug");
-        logEvent("atspi.scan_profile",profile(),"debug");check();return {{"targets",result},{"visited",visited},{"query_ms",timer.elapsed()}};
+        logEvent("atspi.scan_profile",profile(),"debug");check();return {{"targets",result},{"visited",visited},{"pruned_subtrees",pruned},{"query_ms",timer.elapsed()}};
     }
     QJsonObject validate(const QJsonObject &window,const Target &wanted){
         require(nodes.contains(wanted.id)&&bool(root),"대상 캐시가 없습니다. 힌트를 다시 여세요");
@@ -651,7 +651,7 @@ struct Accessibility::Private {
                 if(name!=wanted.name)logEvent("accessibility.tab_label_changed",{},"debug");
             }
             if(nodeId(current.get())==nodeId(root.get()))break;
-            current=cachedParent(current.get());require(++depth<=40,"대상 부모 조회 제한");
+            current=cachedParent(current.get());require(++depth<=accessibilityMaxDepth,"대상 부모 조회 제한");
         }
         require(bool(current),"대상의 창이 변경되었습니다");auto clipped=raw.intersected(clip);
         require(std::abs(clipped.x()-wanted.box.x())<=2&&std::abs(clipped.y()-wanted.box.y())<=2&&std::abs(clipped.width()-wanted.box.width())<=2&&std::abs(clipped.height()-wanted.box.height())<=2,"대상이 이동했습니다");
@@ -671,7 +671,7 @@ Accessibility::Accessibility():d(std::make_unique<Private>()){
 }
 Accessibility::~Accessibility()=default;
 QJsonObject Accessibility::request(const QJsonObject &request){
-    try{d->timer.start();d->visited=0;d->roleCache.clear();d->actionCache.clear();d->parentCache.clear();d->stateCache.clear();d->boundsCache.clear();d->nameCache.clear();d->metadataNs=d->geometryNs=d->actionNs=0;d->diagnostics={};d->errorCode=request.contains("wanted")?"target_validation_failed":"accessibility_query_failed";d->budget=request["budget_ms"].toInt(1000);auto w=request["window"].toObject();
+    try{d->timer.start();d->visited=0;d->pruned=0;d->roleCache.clear();d->actionCache.clear();d->parentCache.clear();d->stateCache.clear();d->boundsCache.clear();d->nameCache.clear();d->metadataNs=d->geometryNs=d->actionNs=0;d->diagnostics={};d->errorCode=request.contains("wanted")?"target_validation_failed":"accessibility_query_failed";d->budget=request["budget_ms"].toInt(1000);auto w=request["window"].toObject();
         if(request["operation"]=="web-context")return d->webContext(w);
         require(!rectFromJson(w["clientBox"]).isEmpty(),"활성 창 영역이 없습니다");
         if(request.contains("wanted")){
