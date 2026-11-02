@@ -36,7 +36,7 @@ CFRef<AXUIElementRef> axParent(AXUIElementRef node){
 bool settable(AXUIElementRef node,CFStringRef attribute){
     Boolean value=false;return AXUIElementIsAttributeSettable(node,attribute,&value)==kAXErrorSuccess&&value;
 }
-AccessibilityCapabilities capabilities(AXUIElementRef node,bool enabled,bool visible,bool hasChildren,bool root){
+AccessibilityCapabilities capabilities(AXUIElementRef node,const QString &role,bool enabled,bool visible,bool hasChildren,bool root){
     AccessibilityCapabilities c;c.enabled=enabled;c.visible=visible;c.hasChildren=hasChildren;c.root=root;
     CFArrayRef names=nullptr;
     if(AXUIElementCopyActionNames(node,&names)==kAXErrorSuccess&&names){
@@ -48,7 +48,11 @@ AccessibilityCapabilities capabilities(AXUIElementRef node,bool enabled,bool vis
     }
     // Query support only: collection must never perform an action or set a value.
     c.selectable=settable(node,kAXSelectedAttribute);
-    c.editable=settable(node,kAXValueAttribute);
+    // Chrome 156 reports AXValue as settable on every layout group, toolbar
+    // and tab strip. Treat a settable value as input only on value roles, or
+    // window-sized groups become hints that crowd the traffic lights.
+    static const QStringList valueRoles{"AXTextField","AXTextArea","AXComboBox","AXSlider","AXIncrementor","AXCheckBox","AXRadioButton","AXSwitch","AXColorWell","AXDateTimeArea","AXPopUpButton","AXStepper"};
+    c.editable=valueRoles.contains(role)&&settable(node,kAXValueAttribute);
     c.focusable=settable(node,kAXFocusedAttribute);
     return c;
 }
@@ -200,7 +204,7 @@ struct Accessibility::Private {
             // Optional metadata on this node must not discard its known children.
             for(CFIndex i=count;i>0;--i){auto value=CFArrayGetValueAtIndex(array,i-1);if(CFGetTypeID(value)==AXUIElementGetTypeID())pending.append({CFRef<AXUIElementRef>((AXUIElementRef)CFRetain(value)),item.path+"/"+QString::number(i-1),ancestors,childClip,item.depth+1,document,role,viaVisible});}
             if(axBool(node.get(),kAXEnabledAttribute,true)&&!raw.isEmpty()&&clip.width()>=3&&clip.height()>=3){
-                auto c=capabilities(node.get(),true,true,total>0,item.depth==0);bool click=document?webHintCandidate(webRole(role),c):isClickCandidate(c),scroll=role=="AXScrollArea";
+                auto c=capabilities(node.get(),role,true,true,total>0,item.depth==0);bool click=document?webHintCandidate(webRole(role),c):isClickCandidate(c),scroll=role=="AXScrollArea";
                 invokable+=c.invokable;selectable+=c.selectable;editable+=c.editable;adjustable+=c.adjustable;focusable+=c.focusable;
                 structuralFocus+=c.focusable&&(c.hasChildren||c.root)&&!c.invokable&&!c.selectable&&!c.editable&&!c.adjustable;
                 if(click||scroll){
@@ -222,7 +226,7 @@ struct Accessibility::Private {
             if(depth==0){
                 auto children=axAttribute(current.get(),kAXVisibleChildrenAttribute);if(!children)children=axAttribute(current.get(),kAXChildrenAttribute);
                 bool hasChildren=children&&CFGetTypeID(children.get())==CFArrayGetTypeID()&&CFArrayGetCount((CFArrayRef)children.get())>0;
-                auto c=capabilities(current.get(),axBool(current.get(),kAXEnabledAttribute,true),true,hasChildren,CFEqual(current.get(),root.get()));
+                auto c=capabilities(current.get(),axText(current.get(),kAXRoleAttribute),axBool(current.get(),kAXEnabledAttribute,true),true,hasChildren,CFEqual(current.get(),root.get()));
                 if(semantic.isEmpty())semantic="button";
                 require(c.enabled&&axName(current.get())==wanted.name&&semantic==stored.semantic&&semantic==wanted.role,"대상이 변경되었습니다");
                 if(wanted.kind=="scroll")require(semantic=="scroll pane","스크롤 대상이 변경되었습니다");
