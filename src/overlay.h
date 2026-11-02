@@ -3,10 +3,12 @@
 #include "core.h"
 #include <QWidget>
 #include <QScreen>
+#include <QPointer>
 #include <optional>
 #include <memory>
 class Overlay:public QWidget {
-    QScreen *screen;
+    // Qt deletes a QScreen when its display disconnects, e.g. across sleep.
+    QPointer<QScreen> screen;
     Config cfg;
     QVector<Target> targets;
     QString prefix,status;

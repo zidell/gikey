@@ -30,6 +30,7 @@ Overlay::Overlay(QScreen *screen,const Config &config,bool preview):screen(scree
         layer->setAnchors(LayerShellQt::Window::Anchors(LayerShellQt::Window::AnchorTop)|LayerShellQt::Window::AnchorLeft);}
 #endif
     setGeometry(screen->geometry());
+    connect(screen,&QScreen::geometryChanged,this,[this](const QRect &g){setGeometry(g);layoutDirty=true;update();});
     // Map an empty transparent surface once. No map/unmap on hint transitions,
     // hence no compositor window-added fade/zoom animation for those transitions.
     show();
@@ -74,6 +75,7 @@ void Overlay::rebuildLabels(){
     layout->groups=groupHintLabels(separateNestedHintLabels(desired,boxes,clicks,rect()),boxes,rect(),centered);layoutDirty=false;
 }
 void Overlay::paintEvent(QPaintEvent *){
+    if(!screen)return;
     QPainter p(this);p.setRenderHint(QPainter::Antialiasing);if(demo)p.fillRect(rect(),QColor("#20252d"));
     auto origin=screen->geometry().topLeft();QPointF offset(-origin.x(),-origin.y());
     p.setFont(hintFont(cfg.fontSize));auto fm=p.fontMetrics();

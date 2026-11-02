@@ -23,6 +23,10 @@ App::App(const Config &config,const QString &file):cfg(config),configPath(file){
     QPixmap pix(32,32);pix.fill(Qt::transparent);{QPainter p(&pix);p.setPen(Qt::NoPen);p.setBrush(cfg.clickColor);p.drawRoundedRect(QRect(2,4,28,24),5,5);p.setPen(Qt::black);p.setFont(QFont("monospace",14,QFont::Bold));p.drawText(pix.rect(),Qt::AlignCenter,"G");}
 #endif
     tray.setIcon(QIcon(pix));statusAction=menu.addAction("준비 · "+cfg.triggerText());statusAction->setEnabled(false);menu.addSeparator();
+    // Overlays are per screen. Rebuild after the screen list settles; the
+    // removed QScreen is already deleted or about to be.
+    auto screensChanged=[this]{QTimer::singleShot(0,this,&App::syncOverlays);};
+    connect(qApp,&QGuiApplication::screenAdded,this,screensChanged);connect(qApp,&QGuiApplication::screenRemoved,this,screensChanged);
     connect(menu.addAction("설정…"),&QAction::triggered,this,&App::openSettings);
     connect(menu.addAction("권한 확인…"),&QAction::triggered,this,&App::openPermissions);
     connect(menu.addAction("로그 폴더 열기…"),&QAction::triggered,this,[]{QDesktopServices::openUrl(QUrl::fromLocalFile(logDirectory()));});
@@ -223,6 +227,12 @@ void App::initializeBackend(){
         webNavigator=std::make_unique<WebNavigator>(*backend,cfg,[this]{return busy||coordinateGrid.active()||!targets.isEmpty()||selected.has_value();});
         startWorker();report("접근성 초기화 중…");
     }catch(const std::exception &e){webNavigator.reset();backend.reset();overlays.clear();report(QString::fromUtf8(e.what()));QMessageBox::warning(nullptr,"Gikey 시작 안내",QString::fromUtf8(e.what()));}
+}
+void App::syncOverlays(){
+    if(!backend)return;
+    logEvent("screens.changed",{{"screens",int(QApplication::screens().size())}});
+    if(busy||coordinateGrid.active()||!targets.isEmpty()||selected.has_value())cancel();
+    overlays.clear();for(auto screen:QApplication::screens())overlays.push_back(std::make_unique<Overlay>(screen,cfg));
 }
 void App::resetEngine(){
     logEvent("backend.reset");

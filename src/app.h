@@ -19,6 +19,7 @@ class App:public QObject {
     Config cfg;
     QString configPath;
     void initializeBackend();
+    void syncOverlays();
     void openSettings();
     void openPermissions();
     void resetEngine();
