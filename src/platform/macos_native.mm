@@ -11,7 +11,9 @@
 #include "mac_scroll.h"
 #include "mac_window.h"
 #include <QSet>
+#include <QTimer>
 #include <chrono>
+#include <dlfcn.h>
 namespace {
 constexpr int64_t marker=0x47495649;
 QString physicalLetter(CGKeyCode code){
@@ -60,6 +62,34 @@ class MacPlatform:public NativePlatform {
         require(IOHIDManagerOpen(capsManager,kIOHIDOptionsTypeNone)==kIOReturnSuccess,"Caps Lock 입력을 읽지 못했습니다. 입력 모니터링 권한을 확인하세요");
     }
     QJsonObject focusedSnapshot;
+    // Scrolling hides the pointer until the user moves it. Quartz moves the
+    // pointer to a posted wheel's location, so put it back while hidden once
+    // the wheel burst ends; it reappears where the user left it.
+    bool pointerHidden=false,pointerRestorePending=false;CGPoint pointerHome{};QTimer pointerRestore;
+    static CGPoint pointerLocation(){CFRef<CGEventRef> e(CGEventCreate(nullptr));return e?CGEventGetLocation(e.get()):CGPoint{};}
+    void hidePointer(){
+        if(pointerHidden)return;
+        // A background app may hide the pointer only with this connection
+        // property. Resolve it at runtime; without it scrolling still works.
+        static bool allowed=[]{
+            using Conn=int (*)();using Prop=CGError (*)(int,int,CFStringRef,CFTypeRef);
+            auto conn=reinterpret_cast<Conn>(dlsym(RTLD_DEFAULT,"_CGSDefaultConnection"));auto prop=reinterpret_cast<Prop>(dlsym(RTLD_DEFAULT,"CGSSetConnectionProperty"));
+            if(!conn||!prop)return false;int id=conn();return prop(id,id,CFSTR("SetsCursorInBackground"),kCFBooleanTrue)==kCGErrorSuccess;
+        }();
+        if(allowed&&CGDisplayHideCursor(kCGNullDirectDisplay)==kCGErrorSuccess)pointerHidden=true;
+    }
+    void restorePointer(){
+        if(!pointerRestorePending)return;pointerRestorePending=false;pointerRestore.stop();
+        CGWarpMouseCursorPosition(pointerHome);CGAssociateMouseAndMouseCursorPosition(true); // no post-warp input freeze
+    }
+    void revealPointer(){restorePointer();if(pointerHidden){CGDisplayShowCursor(kCGNullDirectDisplay);pointerHidden=false;}}
+    void postWheel(CGEventRef wheel){
+        if(!pointerRestorePending){pointerHome=pointerLocation();pointerRestorePending=true;}
+        hidePointer();CGEventPost(kCGSessionEventTap,wheel);
+        // WindowServer applies the wheel (and its pointer move) asynchronously;
+        // restoring before that would retarget it. Held scrolling re-arms this.
+        pointerRestore.start(60);
+    }
     unsigned previousCallbackType=0;
     qint64 previousCallbackMicros=0;
     bool locked=false;
@@ -92,7 +122,7 @@ class MacPlatform:public NativePlatform {
         } timing{self,type};
         if(type==kCGEventTapDisabledByTimeout||type==kCGEventTapDisabledByUserInput){self->nativeActivity(type==kCGEventTapDisabledByTimeout?NativeActivity::TapTimeout:NativeActivity::TapDisabled,type);if(self->tap&&AXIsProcessTrusted())CGEventTapEnable(self->tap,true);return event;}
         if(CGEventGetIntegerValueField(event,kCGEventSourceUserData)==marker)return event;
-        if(type!=kCGEventKeyDown&&type!=kCGEventKeyUp&&type!=kCGEventFlagsChanged){self->nativeActivity(NativeActivity::Pointer,type,event);return event;}
+        if(type!=kCGEventKeyDown&&type!=kCGEventKeyUp&&type!=kCGEventFlagsChanged){self->revealPointer();self->nativeActivity(NativeActivity::Pointer,type,event);return event;}
         NativeKey k;auto raw=CGKeyCode(CGEventGetIntegerValueField(event,kCGKeyboardEventKeycode));k.code=raw==55?29:raw==54?97:4096+raw;
         if(raw==57&&self->capsEnabled)return event; // Physical edges arrive via HID.
         if(type==kCGEventFlagsChanged){
@@ -111,8 +141,10 @@ class MacPlatform:public NativePlatform {
         return event;
     }
 public:
+    MacPlatform(){pointerRestore.setSingleShot(true);QObject::connect(&pointerRestore,&QTimer::timeout,[this]{restorePointer();});}
     void setCapsTriggerEnabled(bool enabled) override {capsEnabled=enabled;}
     ~MacPlatform() override {
+        revealPointer();
         if(capsManager){IOHIDManagerUnscheduleFromRunLoop(capsManager,CFRunLoopGetMain(),kCFRunLoopCommonModes);IOHIDManagerClose(capsManager,kIOHIDOptionsTypeNone);CFRelease(capsManager);}
         if(lockObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:lockObserver];if(unlockObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:unlockObserver];
         if(tap)CGEventTapEnable(tap,false);if(source){CFRunLoopRemoveSource(CFRunLoopGetMain(),source,kCFRunLoopCommonModes);CFRelease(source);}if(tap)CFRelease(tap);
@@ -176,8 +208,8 @@ public:
         if(AXUIElementCopyElementAtPosition(system.get(),point.x(),point.y(),&hit)!=kAXErrorSuccess||!hit)return false;CFRef<AXUIElementRef> ownedHit(hit);pid_t pid=0;if(AXUIElementGetPid(hit,&pid)!=kAXErrorSuccess||pid!=expected["pid"].toInt())return false;
         CFRef<CGEventSourceRef> source(CGEventSourceCreate(kCGEventSourceStatePrivate));CGPoint p{point.x(),point.y()};
         auto post=[&](CGEventRef event){if(!event)return false;CGEventSetIntegerValueField(event,kCGEventSourceUserData,marker);CGEventPost(kCGSessionEventTap,event);return true;};
+        if(wheel){CFRef<CGEventRef> scroll(CGEventCreateScrollWheelEvent(source.get(),kCGScrollEventUnitLine,1,-wheel));if(!scroll)return false;CGEventSetLocation(scroll.get(),p);CGEventSetIntegerValueField(scroll.get(),kCGEventSourceUserData,marker);postWheel(scroll.get());return true;}
         CFRef<CGEventRef> move(CGEventCreateMouseEvent(source.get(),kCGEventMouseMoved,p,kCGMouseButtonLeft));
-        if(wheel){CFRef<CGEventRef> scroll(CGEventCreateScrollWheelEvent(source.get(),kCGScrollEventUnitLine,1,-wheel));if(!scroll)return false;CGEventSetLocation(scroll.get(),p);return post(move.get())&&post(scroll.get());}
         CFRef<CGEventRef> down(CGEventCreateMouseEvent(source.get(),kCGEventLeftMouseDown,p,kCGMouseButtonLeft));CFRef<CGEventRef> up(CGEventCreateMouseEvent(source.get(),kCGEventLeftMouseUp,p,kCGMouseButtonLeft));if(!down||!up)return false;
         CGEventSetFlags(down.get(),newTab?(kCGEventFlagMaskCommand|kCGEventFlagMaskShift):0);CGEventSetFlags(up.get(),newTab?(kCGEventFlagMaskCommand|kCGEventFlagMaskShift):0);
         return post(move.get())&&post(down.get())&&post(up.get());
@@ -259,7 +291,7 @@ public:
         if(covered)return false;
         CFRef<CGEventSourceRef> source(CGEventSourceCreate(kCGEventSourceStatePrivate));if(!source)return false;
         auto wheel=macWebWheelEvent(source.get(),point,amount,unit);if(!wheel)return false;
-        CGEventPost(kCGSessionEventTap,wheel.get());
+        postWheel(wheel.get());
         return true;
     }
 };
