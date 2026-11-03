@@ -117,7 +117,7 @@ public:
         INPUT inputs[3]{};for(auto &i:inputs){i.type=INPUT_MOUSE;i.mi.dwExtraInfo=marker;}
         inputs[0].mi.dwFlags=MOUSEEVENTF_MOVE|MOUSEEVENTF_ABSOLUTE|MOUSEEVENTF_VIRTUALDESK;
         inputs[0].mi.dx=LONG(std::clamp((point.x()-left)*65535./(width-1),0.,65535.));inputs[0].mi.dy=LONG(std::clamp((point.y()-top)*65535./(height-1),0.,65535.));
-        if(wheel){inputs[1].mi.dwFlags=MOUSEEVENTF_WHEEL;inputs[1].mi.mouseData=DWORD(windowsWheelDelta(wheel*WHEEL_DELTA,reverseWheel()));return SendInput(2,inputs,sizeof(INPUT))==2;}
+        if(wheel)return wheelAt(point,windowsWheelDelta(wheel*WHEEL_DELTA,reverseWheel()));
         inputs[1].mi.dwFlags=MOUSEEVENTF_LEFTDOWN;inputs[2].mi.dwFlags=MOUSEEVENTF_LEFTUP;
         if(newTab){INPUT modified[]{inputs[0],keyInput(VK_LCONTROL),keyInput(VK_LSHIFT),inputs[1],inputs[2],keyInput(VK_LSHIFT,true),keyInput(VK_LCONTROL,true)};return sendSequence(modified,7);}
         return sendSequence(inputs,3);
@@ -157,15 +157,27 @@ public:
         POINT position{LONG(std::lround(native.x())),LONG(std::lround(native.y()))};
         auto under=WindowFromPoint(position);if(!under||GetAncestor(under,GA_ROOT)!=reinterpret_cast<HWND>(quintptr(expected["id"].toString().toULongLong())))return false;
         if(!rectFromJson(expected["clientBox"]).contains(point))return false;
-        int left=GetSystemMetrics(SM_XVIRTUALSCREEN),top=GetSystemMetrics(SM_YVIRTUALSCREEN),width=GetSystemMetrics(SM_CXVIRTUALSCREEN),height=GetSystemMetrics(SM_CYVIRTUALSCREEN);
-        if(width<2||height<2)return false;
-        INPUT inputs[2]{};for(auto &i:inputs){i.type=INPUT_MOUSE;i.mi.dwExtraInfo=marker;}
-        inputs[0].mi.dwFlags=MOUSEEVENTF_MOVE|MOUSEEVENTF_ABSOLUTE|MOUSEEVENTF_VIRTUALDESK;
-        inputs[0].mi.dx=LONG(std::clamp((native.x()-left)*65535./(width-1),0.,65535.));inputs[0].mi.dy=LONG(std::clamp((native.y()-top)*65535./(height-1),0.,65535.));
-        inputs[1].mi.dwFlags=MOUSEEVENTF_WHEEL;inputs[1].mi.mouseData=DWORD(windowsWheelDelta(amount,reverseWheel()));
-        return sendSequence(inputs,2);
+        return wheelAt(native,windowsWheelDelta(amount,reverseWheel()));
     }
 private:
+    // The wheel goes to the window under the pointer, so the pointer visits the
+    // validated point for the wheel and returns in the same SendInput batch.
+    // Input is processed in order, so the user's pointer stays where it was.
+    static INPUT absoluteMove(const QPointF &native){
+        int left=GetSystemMetrics(SM_XVIRTUALSCREEN),top=GetSystemMetrics(SM_YVIRTUALSCREEN),width=GetSystemMetrics(SM_CXVIRTUALSCREEN),height=GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        INPUT i{};i.type=INPUT_MOUSE;i.mi.dwExtraInfo=marker;i.mi.dwFlags=MOUSEEVENTF_MOVE|MOUSEEVENTF_ABSOLUTE|MOUSEEVENTF_VIRTUALDESK;
+        i.mi.dx=LONG(std::clamp((native.x()-left)*65535./std::max(1,width-1),0.,65535.));i.mi.dy=LONG(std::clamp((native.y()-top)*65535./std::max(1,height-1),0.,65535.));
+        return i;
+    }
+    static bool wheelAt(const QPointF &native,int delta){
+        if(GetSystemMetrics(SM_CXVIRTUALSCREEN)<2||GetSystemMetrics(SM_CYVIRTUALSCREEN)<2)return false;
+        POINT home{};if(!GetCursorPos(&home))return false;
+        INPUT inputs[3]{absoluteMove(native),{},absoluteMove(QPointF(home.x,home.y))};
+        inputs[1].type=INPUT_MOUSE;inputs[1].mi.dwExtraInfo=marker;inputs[1].mi.dwFlags=MOUSEEVENTF_WHEEL;inputs[1].mi.mouseData=DWORD(delta);
+        UINT sent=SendInput(3,inputs,sizeof(INPUT));
+        if(sent>0&&sent<3)SendInput(1,&inputs[2],sizeof(INPUT));
+        return sent==3;
+    }
     double wheelRemainder=0;
 };
 WindowsPlatform *WindowsPlatform::active=nullptr;
