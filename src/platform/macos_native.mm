@@ -10,6 +10,7 @@
 #include "point_guard.h"
 #include "mac_scroll.h"
 #include "mac_window.h"
+#include "../logging.h"
 #include <QSet>
 #include <QTimer>
 #include <chrono>
@@ -76,13 +77,18 @@ class MacPlatform:public NativePlatform {
             auto conn=reinterpret_cast<Conn>(dlsym(RTLD_DEFAULT,"_CGSDefaultConnection"));auto prop=reinterpret_cast<Prop>(dlsym(RTLD_DEFAULT,"CGSSetConnectionProperty"));
             if(!conn||!prop)return false;int id=conn();return prop(id,id,CFSTR("SetsCursorInBackground"),kCFBooleanTrue)==kCGErrorSuccess;
         }();
-        if(allowed&&CGDisplayHideCursor(kCGNullDirectDisplay)==kCGErrorSuccess)pointerHidden=true;
+        CGError hidden=allowed?CGDisplayHideCursor(kCGNullDirectDisplay):kCGErrorFailure;pointerHidden=hidden==kCGErrorSuccess;
+        logEvent("pointer.hide",{{"allowed",allowed},{"error",int(hidden)},{"visible",bool(CGCursorIsVisible())}},"debug");
     }
     void restorePointer(){
         if(!pointerRestorePending)return;pointerRestorePending=false;pointerRestore.stop();
         CGWarpMouseCursorPosition(pointerHome);CGAssociateMouseAndMouseCursorPosition(true); // no post-warp input freeze
     }
-    void revealPointer(){restorePointer();if(pointerHidden){CGDisplayShowCursor(kCGNullDirectDisplay);pointerHidden=false;}}
+    void revealPointer(CGEventType cause=kCGEventNull,CGEventRef event=nullptr){
+        restorePointer();if(!pointerHidden)return;CGDisplayShowCursor(kCGNullDirectDisplay);pointerHidden=false;
+        QJsonObject f{{"cause",int(cause)}};if(event){f["source_pid"]=int(CGEventGetIntegerValueField(event,kCGEventSourceUnixProcessID));f["dx"]=CGEventGetDoubleValueField(event,kCGMouseEventDeltaX);f["dy"]=CGEventGetDoubleValueField(event,kCGMouseEventDeltaY);}
+        logEvent("pointer.reveal",f,"debug");
+    }
     void postWheel(CGEventRef wheel){
         if(!pointerRestorePending){pointerHome=pointerLocation();pointerRestorePending=true;}
         hidePointer();CGEventPost(kCGSessionEventTap,wheel);
@@ -122,7 +128,20 @@ class MacPlatform:public NativePlatform {
         } timing{self,type};
         if(type==kCGEventTapDisabledByTimeout||type==kCGEventTapDisabledByUserInput){self->nativeActivity(type==kCGEventTapDisabledByTimeout?NativeActivity::TapTimeout:NativeActivity::TapDisabled,type);if(self->tap&&AXIsProcessTrusted())CGEventTapEnable(self->tap,true);return event;}
         if(CGEventGetIntegerValueField(event,kCGEventSourceUserData)==marker)return event;
-        if(type!=kCGEventKeyDown&&type!=kCGEventKeyUp&&type!=kCGEventFlagsChanged){self->revealPointer();self->nativeActivity(NativeActivity::Pointer,type,event);return event;}
+        // A finger resting on or lifting off the trackpad sends wheel events
+        // that only carry a phase and no motion. They are not user scrolling and
+        // must not cancel hint/web modes or show the hidden pointer.
+        if(type==kCGEventScrollWheel){
+            bool moved=false;for(auto f:{kCGScrollWheelEventPointDeltaAxis1,kCGScrollWheelEventPointDeltaAxis2,kCGScrollWheelEventFixedPtDeltaAxis1,kCGScrollWheelEventFixedPtDeltaAxis2})if(CGEventGetDoubleValueField(event,f)!=0){moved=true;break;}
+            if(!moved)return event;
+        }
+        if(type!=kCGEventKeyDown&&type!=kCGEventKeyUp&&type!=kCGEventFlagsChanged){
+            // Only real pointer motion or a click shows the pointer again. Wheel
+            // events (including the WindowServer follow-up to a posted wheel) and
+            // zero-delta moves do not.
+            bool motion=type==kCGEventMouseMoved||type==kCGEventLeftMouseDragged||type==kCGEventRightMouseDragged||type==kCGEventOtherMouseDragged;
+            if(type==kCGEventLeftMouseDown||type==kCGEventRightMouseDown||type==kCGEventOtherMouseDown||(motion&&(CGEventGetIntegerValueField(event,kCGMouseEventDeltaX)!=0||CGEventGetIntegerValueField(event,kCGMouseEventDeltaY)!=0)))self->revealPointer(type,event);
+            self->nativeActivity(NativeActivity::Pointer,type,event);return event;}
         NativeKey k;auto raw=CGKeyCode(CGEventGetIntegerValueField(event,kCGKeyboardEventKeycode));k.code=raw==55?29:raw==54?97:4096+raw;
         if(raw==57&&self->capsEnabled)return event; // Physical edges arrive via HID.
         if(type==kCGEventFlagsChanged){
