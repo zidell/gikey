@@ -16,6 +16,7 @@
 #include <input_event_spy.h>
 #include <keyboard_input.h>
 #include <pointer_input.h>
+#include <cursor.h>
 #include <workspace.h>
 #include <window.h>
 #include <kdecoration3/decoration.h>
@@ -62,6 +63,11 @@ class GikeyInputAdapter : public QObject, public InputEventFilter {
         pointer->sendFrame();injecting=wasInjecting;restoreSurface.clear();
     }
     void cancelPointerRestore(){pointerRestorePending=false;restoreSurface.clear();++restoreGeneration;}
+    // Scrolling hides the pointer until the user moves it, as on macOS. The
+    // compositor cursor never moves here; hiding only keeps it off the page.
+    bool pointerHidden=false;
+    void hidePointer(){if(pointerHidden||!Cursors::self())return;Cursors::self()->hideCursor();pointerHidden=true;}
+    void revealPointer(){if(!pointerHidden)return;pointerHidden=false;if(Cursors::self())Cursors::self()->showCursor();}
 
     QPointF smoothPoint;
     QString webExpected,queuedExpected;
@@ -139,6 +145,7 @@ class GikeyInputAdapter : public QObject, public InputEventFilter {
         if(!pointerRestorePending){restoreSurface=previous;restorePosition=previousPosition;pointerRestorePending=true;}
         const bool previousInjection=injecting;injecting=true;
         const auto finishInjection=qScopeGuard([&]{injecting=previousInjection;});
+        hidePointer();
         pointer->sendEnter(destination,position,seat->display()->nextSerial());
         pointer->sendMotion(position);pointer->sendFrame();
         // processAxis() first updates focus from the real cursor position,
@@ -221,7 +228,7 @@ public:
             if(mode==3&&scrollRepeat.due(clock.elapsed())){scrollRepeat.repeated(clock.elapsed());event("key",letter(scrollRepeat.code));}
         });t->setTimerType(Qt::PreciseTimer);t->start(8);
     }
-    ~GikeyInputAdapter() override {restorePointer();QDBusConnection::sessionBus().unregisterObject("/Gikey");}
+    ~GikeyInputAdapter() override {restorePointer();revealPointer();QDBusConnection::sessionBus().unregisterObject("/Gikey");}
     bool keyboardKey(KeyboardKeyEvent *e) override {
         if(injecting)return false;
         const uint scan=e->nativeScanCode;
@@ -302,9 +309,9 @@ public:
         }
         return false; // Preserve every Ctrl press/release and every ordinary chord.
     }
-    bool pointerMotion(PointerMotionEvent *e) override {if(!injecting){cancelPointerRestore();if(webMotion.code())diagnostic("web.motion_cancelled",{{"reason","pointer-motion"},{"point",QJsonArray{e->position.x(),e->position.y()}},{"generated",e->device==nullptr}});if(mode)cancel("pointer-motion");else pauseWeb();}return false;}
-    bool pointerButton(PointerButtonEvent *) override {if(!injecting){restorePointer();taps.reset();chordTrigger.reset();if(mode)cancel("pointer-button");else pauseWeb();}return false;}
-    bool pointerAxis(PointerAxisEvent *e) override {if(!injecting){restorePointer();if(webMotion.code())diagnostic("web.motion_cancelled",{{"reason","pointer-scroll"},{"generated",e->device==nullptr}});taps.reset();chordTrigger.reset();if(mode)cancel("pointer-scroll");else pauseWeb();}return false;}
+    bool pointerMotion(PointerMotionEvent *e) override {if(!injecting){cancelPointerRestore();revealPointer();if(webMotion.code())diagnostic("web.motion_cancelled",{{"reason","pointer-motion"},{"point",QJsonArray{e->position.x(),e->position.y()}},{"generated",e->device==nullptr}});if(mode)cancel("pointer-motion");else pauseWeb();}return false;}
+    bool pointerButton(PointerButtonEvent *) override {if(!injecting){restorePointer();revealPointer();taps.reset();chordTrigger.reset();if(mode)cancel("pointer-button");else pauseWeb();}return false;}
+    bool pointerAxis(PointerAxisEvent *e) override {if(!injecting){restorePointer();revealPointer();if(webMotion.code())diagnostic("web.motion_cancelled",{{"reason","pointer-scroll"},{"generated",e->device==nullptr}});taps.reset();chordTrigger.reset();if(mode)cancel("pointer-scroll");else pauseWeb();}return false;}
     bool touchDown(TouchDownEvent *) override {cancel("touch");return false;}
 Q_SIGNALS:
     void Event(QString type,QString key);
@@ -400,6 +407,7 @@ public Q_SLOTS:
             mode=3;
             for(auto code:input()->keyboard()->pressedKeys())if(swallowed.contains(code)&&(letter(code)==scrollUp||letter(code)==scrollDown))scrollRepeat.press(code,clock.elapsed());
         }else{
+            revealPointer();
             input()->pointer()->processMotionAbsolute({x,y},now());input()->pointer()->processFrame();
             if(decorationClick?input()->pointer()->decoration()!=w->decoratedWindow():input()->pointer()->focus()!=w){cancel();return false;}
             if(newTab){input()->keyboard()->processKey(KEY_LEFTCTRL,KeyboardKeyState::Pressed,now());input()->keyboard()->processKey(KEY_LEFTSHIFT,KeyboardKeyState::Pressed,now());}
