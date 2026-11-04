@@ -10,6 +10,9 @@
 #include <QJsonArray>
 #include <QSettings>
 #include "windows_keys.h"
+#include "pointer_visibility.h"
+#include <QCoreApplication>
+#include <iterator>
 #include <algorithm>
 #include <cmath>
 namespace {
@@ -49,8 +52,20 @@ QJsonArray displayMap(){
     },reinterpret_cast<LPARAM>(&result));
     require(!result.isEmpty(),"Windows 모니터와 Qt 화면을 연결하지 못했습니다");return result;
 }
+// A background process cannot hide another app's pointer, so replace the
+// system cursors with a blank one and reload the user's scheme to show it.
+bool hideSystemCursors(){
+    static constexpr DWORD ids[]{32512,32513,32514,32515,32516,32642,32643,32644,32645,32646,32648,32649,32650,32651};
+    BYTE andMask[128],xorMask[128]{};std::fill(std::begin(andMask),std::end(andMask),BYTE(0xFF));
+    bool hidden=false;
+    for(auto id:ids)if(auto blank=CreateCursor(nullptr,0,0,32,32,andMask,xorMask)){if(SetSystemCursor(blank,id))hidden=true;else DestroyCursor(blank);}
+    return hidden;
+}
+void showSystemCursors(){SystemParametersInfoW(SPI_SETCURSORS,0,nullptr,0);}
 class WindowsPlatform:public NativePlatform {
     HHOOK keyboard=nullptr,mouse=nullptr;
+    PointerVisibility pointerVisibility{hideSystemCursors,showSystemCursors};
+    POINT pointerHome{};
     QSet<DWORD> pressed;
     // Explicit local test opt-in. Ordinary injected input still cancels hints.
     const ULONG_PTR testMarker=ULONG_PTR(qEnvironmentVariable("GIKEY_TEST_INPUT_MARKER").toULongLong(nullptr,16));
@@ -78,14 +93,20 @@ class WindowsPlatform:public NativePlatform {
     }
     static LRESULT CALLBACK mouseProc(int code,WPARAM message,LPARAM data){
         if(code>=0&&active){auto e=reinterpret_cast<MSLLHOOKSTRUCT*>(data);if(e->dwExtraInfo!=marker){NativeActivity a;a.nativeType=unsigned(message);a.injected=(e->flags&LLMHF_INJECTED)!=0;
+            // Reloading the cursor scheme is too slow for a low-level hook.
+            if(active->pointerVisibility.isHidden()&&message!=WM_MOUSEWHEEL&&message!=WM_MOUSEHWHEEL){
+                double dx=message==WM_MOUSEMOVE?e->pt.x-active->pointerHome.x:1,dy=message==WM_MOUSEMOVE?e->pt.y-active->pointerHome.y:0;
+                QMetaObject::invokeMethod(qApp,[dx,dy]{if(active)active->pointerVisibility.moved(dx,dy);},Qt::QueuedConnection);
+            }
             switch(message){case WM_MOUSEMOVE:a.pointerEvent=NativeActivity::Move;break;case WM_LBUTTONDOWN:a.pointerEvent=NativeActivity::LeftDown;break;case WM_RBUTTONDOWN:a.pointerEvent=NativeActivity::RightDown;break;case WM_MBUTTONDOWN:case WM_XBUTTONDOWN:a.pointerEvent=NativeActivity::OtherDown;break;case WM_MOUSEWHEEL:case WM_MOUSEHWHEEL:a.pointerEvent=NativeActivity::Scroll;break;default:break;}
             active->activity(a);}}
         return CallNextHookEx(nullptr,code,message,data);
     }
 public:
-    ~WindowsPlatform() override {if(keyboard)UnhookWindowsHookEx(keyboard);if(mouse)UnhookWindowsHookEx(mouse);if(active==this)active=nullptr;}
+    ~WindowsPlatform() override {pointerVisibility.reveal();if(keyboard)UnhookWindowsHookEx(keyboard);if(mouse)UnhookWindowsHookEx(mouse);if(active==this)active=nullptr;}
     void start() override {
         require(!active,"다른 Gikey 입력 훅이 실행 중입니다");active=this;
+        showSystemCursors(); // Recover cursors left blank by an abnormal exit.
         keyboard=SetWindowsHookExW(WH_KEYBOARD_LL,keyboardProc,GetModuleHandleW(nullptr),0);
         mouse=SetWindowsHookExW(WH_MOUSE_LL,mouseProc,GetModuleHandleW(nullptr),0);
         if(!keyboard||!mouse){if(keyboard)UnhookWindowsHookEx(keyboard);if(mouse)UnhookWindowsHookEx(mouse);keyboard=mouse=nullptr;active=nullptr;throw std::runtime_error("Windows 전역 입력 훅을 설치하지 못했습니다");}
@@ -119,6 +140,7 @@ public:
         inputs[0].mi.dx=LONG(std::clamp((point.x()-left)*65535./(width-1),0.,65535.));inputs[0].mi.dy=LONG(std::clamp((point.y()-top)*65535./(height-1),0.,65535.));
         if(wheel)return wheelAt(point,windowsWheelDelta(wheel*WHEEL_DELTA,reverseWheel()));
         inputs[1].mi.dwFlags=MOUSEEVENTF_LEFTDOWN;inputs[2].mi.dwFlags=MOUSEEVENTF_LEFTUP;
+        pointerVisibility.clicked();
         if(newTab){INPUT modified[]{inputs[0],keyInput(VK_LCONTROL),keyInput(VK_LSHIFT),inputs[1],inputs[2],keyInput(VK_LSHIFT,true),keyInput(VK_LCONTROL,true)};return sendSequence(modified,7);}
         return sendSequence(inputs,3);
     }
@@ -169,13 +191,14 @@ private:
         i.mi.dx=LONG(std::clamp((native.x()-left)*65535./std::max(1,width-1),0.,65535.));i.mi.dy=LONG(std::clamp((native.y()-top)*65535./std::max(1,height-1),0.,65535.));
         return i;
     }
-    static bool wheelAt(const QPointF &native,int delta){
+    bool wheelAt(const QPointF &native,int delta){
         if(GetSystemMetrics(SM_CXVIRTUALSCREEN)<2||GetSystemMetrics(SM_CYVIRTUALSCREEN)<2)return false;
         POINT home{};if(!GetCursorPos(&home))return false;
         INPUT inputs[3]{absoluteMove(native),{},absoluteMove(QPointF(home.x,home.y))};
         inputs[1].type=INPUT_MOUSE;inputs[1].mi.dwExtraInfo=marker;inputs[1].mi.dwFlags=MOUSEEVENTF_WHEEL;inputs[1].mi.mouseData=DWORD(delta);
         UINT sent=SendInput(3,inputs,sizeof(INPUT));
         if(sent>0&&sent<3)SendInput(1,&inputs[2],sizeof(INPUT));
+        if(sent==3){pointerHome=home;pointerVisibility.scrolled();}
         return sent==3;
     }
     double wheelRemainder=0;

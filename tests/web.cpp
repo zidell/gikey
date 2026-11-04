@@ -7,6 +7,7 @@
 #include <cstdio>
 #include "../native/kwin/held_scroll.h"
 #include "../src/platform/scroll_policy.h"
+#include "../src/platform/pointer_visibility.h"
 #include "../native/kwin/smooth_scroll.h"
 int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     require(webDocumentVisible(true,false,true)&&webDocumentVisible(true,true,false),"Scrolled document visibility rejected");
@@ -93,6 +94,14 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     auto reloadChord=linuxWebShortcut(WebKeyAction::Reload);require(reloadChord.key=="r"&&reloadChord.control&&!reloadChord.shift&&!reloadChord.alt,"Reload chord incorrect");
     require(webKeyAction("u","k","j","c","b","a","s","r","u")==WebKeyAction::Reload,"Custom reload key ignored");
     queued.append("r");require(queued.takeText(false).isEmpty()&&queued.takeCommand()=="r","Reload key leaked to the page");
+    {
+        int hides=0,shows=0;PointerVisibility pointer{[&]{++hides;return true;},[&]{++shows;}};
+        pointer.scrolled();pointer.scrolled();require(hides==1&&pointer.isHidden(),"Scrolling did not hide the pointer once");
+        pointer.moved(0,0);require(pointer.isHidden()&&!shows,"Zero-delta motion revealed the pointer");
+        pointer.moved(3,0);require(!pointer.isHidden()&&shows==1,"Pointer motion did not reveal the pointer");
+        pointer.scrolled();pointer.clicked();pointer.reveal();require(hides==2&&shows==2,"Click did not reveal the pointer exactly once");
+        PointerVisibility refused{[]{return false;},[&]{++shows;}};refused.scrolled();refused.reveal();require(shows==2,"A failed hide was shown again");
+    }
     auto distance=[](int steps,int direction){ScrollPolicy motion;motion.press(33,direction,0);int total=0;for(int frame=1;frame<=125;++frame)total+=motion.frame(steps,frame*8);return total;};
     require(std::abs(distance(3,1)-2000)<=1,"Smooth hold speed lost configured distance");
     require(std::abs(distance(6,1)-2*distance(3,1))<=1,"Scroll amount does not scale held speed");

@@ -10,6 +10,7 @@
 #include "point_guard.h"
 #include "mac_scroll.h"
 #include "mac_window.h"
+#include "pointer_visibility.h"
 #include "../logging.h"
 #include <QSet>
 #include <QTimer>
@@ -63,13 +64,13 @@ class MacPlatform:public NativePlatform {
         require(IOHIDManagerOpen(capsManager,kIOHIDOptionsTypeNone)==kIOReturnSuccess,"Caps Lock 입력을 읽지 못했습니다. 입력 모니터링 권한을 확인하세요");
     }
     QJsonObject focusedSnapshot;
-    // Scrolling hides the pointer until the user moves it. Quartz moves the
+    // PointerVisibility decides when the pointer is hidden. Quartz moves the
     // pointer to a posted wheel's location, so put it back while hidden once
     // the wheel burst ends; it reappears where the user left it.
-    bool pointerHidden=false,pointerRestorePending=false;CGPoint pointerHome{};QTimer pointerRestore;
+    bool pointerRestorePending=false;CGPoint pointerHome{};QTimer pointerRestore;
+    PointerVisibility pointerVisibility{[]{return hideCursor();},[]{CGDisplayShowCursor(kCGNullDirectDisplay);}};
     static CGPoint pointerLocation(){CFRef<CGEventRef> e(CGEventCreate(nullptr));return e?CGEventGetLocation(e.get()):CGPoint{};}
-    void hidePointer(){
-        if(pointerHidden)return;
+    static bool hideCursor(){
         // A background app may hide the pointer only with this connection
         // property. Resolve it at runtime; without it scrolling still works.
         static bool allowed=[]{
@@ -77,21 +78,22 @@ class MacPlatform:public NativePlatform {
             auto conn=reinterpret_cast<Conn>(dlsym(RTLD_DEFAULT,"_CGSDefaultConnection"));auto prop=reinterpret_cast<Prop>(dlsym(RTLD_DEFAULT,"CGSSetConnectionProperty"));
             if(!conn||!prop)return false;int id=conn();return prop(id,id,CFSTR("SetsCursorInBackground"),kCFBooleanTrue)==kCGErrorSuccess;
         }();
-        CGError hidden=allowed?CGDisplayHideCursor(kCGNullDirectDisplay):kCGErrorFailure;pointerHidden=hidden==kCGErrorSuccess;
+        CGError hidden=allowed?CGDisplayHideCursor(kCGNullDirectDisplay):kCGErrorFailure;
         logEvent("pointer.hide",{{"allowed",allowed},{"error",int(hidden)},{"visible",bool(CGCursorIsVisible())}},"debug");
+        return hidden==kCGErrorSuccess;
     }
     void restorePointer(){
         if(!pointerRestorePending)return;pointerRestorePending=false;pointerRestore.stop();
         CGWarpMouseCursorPosition(pointerHome);CGAssociateMouseAndMouseCursorPosition(true); // no post-warp input freeze
     }
     void revealPointer(CGEventType cause=kCGEventNull,CGEventRef event=nullptr){
-        restorePointer();if(!pointerHidden)return;CGDisplayShowCursor(kCGNullDirectDisplay);pointerHidden=false;
+        restorePointer();if(!pointerVisibility.isHidden())return;pointerVisibility.reveal();
         QJsonObject f{{"cause",int(cause)}};if(event){f["source_pid"]=int(CGEventGetIntegerValueField(event,kCGEventSourceUnixProcessID));f["dx"]=CGEventGetDoubleValueField(event,kCGMouseEventDeltaX);f["dy"]=CGEventGetDoubleValueField(event,kCGMouseEventDeltaY);}
         logEvent("pointer.reveal",f,"debug");
     }
     void postWheel(CGEventRef wheel){
         if(!pointerRestorePending){pointerHome=pointerLocation();pointerRestorePending=true;}
-        hidePointer();CGEventPost(kCGSessionEventTap,wheel);
+        pointerVisibility.scrolled();CGEventPost(kCGSessionEventTap,wheel);
         // WindowServer applies the wheel (and its pointer move) asynchronously;
         // restoring before that would retarget it. Held scrolling re-arms this.
         pointerRestore.start(60);
@@ -231,6 +233,7 @@ public:
         CFRef<CGEventRef> move(CGEventCreateMouseEvent(source.get(),kCGEventMouseMoved,p,kCGMouseButtonLeft));
         CFRef<CGEventRef> down(CGEventCreateMouseEvent(source.get(),kCGEventLeftMouseDown,p,kCGMouseButtonLeft));CFRef<CGEventRef> up(CGEventCreateMouseEvent(source.get(),kCGEventLeftMouseUp,p,kCGMouseButtonLeft));if(!down||!up)return false;
         CGEventSetFlags(down.get(),newTab?(kCGEventFlagMaskCommand|kCGEventFlagMaskShift):0);CGEventSetFlags(up.get(),newTab?(kCGEventFlagMaskCommand|kCGEventFlagMaskShift):0);
+        revealPointer();
         return post(move.get())&&post(down.get())&&post(up.get());
     }
     bool plainWindow(const QJsonObject &expected){
@@ -256,6 +259,7 @@ public:
         CFRef<CGEventRef> down(CGEventCreateMouseEvent(source.get(),kCGEventLeftMouseDown,p,kCGMouseButtonLeft));
         CFRef<CGEventRef> up(CGEventCreateMouseEvent(source.get(),kCGEventLeftMouseUp,p,kCGMouseButtonLeft));
         if(!move||!down||!up||!plainWindow(expected))return false;
+        revealPointer();
         for(auto e:{move.get(),down.get(),up.get()}){CGEventSetFlags(e,0);CGEventSetIntegerValueField(e,kCGEventSourceUserData,marker);CGEventPost(kCGSessionEventTap,e);}
         return true;
     }
