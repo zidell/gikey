@@ -111,7 +111,20 @@ struct Accessibility::Private {
             // A clicked body control can retain keyboard focus after scrolling
             // out of its viewport. The visible document/window ancestors and
             // a fresh hit point still have to pass below; editors still pass.
-            if(!enabled||(offscreen&&(type==UIA_DocumentControlTypeId||document)))return unavailable("hidden-node");
+            // Chromium's native host Pane can report IsEnabled=false even
+            // though its focused document is enabled. Structural hosts do not
+            // own keyboard input; keep checking the document, window ancestry,
+            // viewport and hit point instead of treating that flag as hidden.
+            const bool disabledLayoutHost=!enabled&&document&&type==UIA_PaneControlTypeId
+                &&webHintLayout(true,webRole(type),scrollable(node.Get(),false));
+            if((!enabled&&!disabledLayoutHost)||(offscreen&&(type==UIA_DocumentControlTypeId||document))){
+                auto result=unavailable("hidden-node");RECT bounds{};
+                checked(node->get_CurrentBoundingRectangle(&bounds),"Hidden focus bounds");
+                result["diagnostics"]=QJsonObject{{"depth",depth},{"role",webRole(type)},{"control_type",type},
+                    {"enabled",bool(enabled)},{"offscreen",bool(offscreen)},{"native_bounds",rectToJson(rect(bounds))},
+                    {"node",runtimeId(node.Get())},{"focus",focusId},{"document",document?runtimeId(document.Get()):QString()}};
+                return result;
+            }
             auto semantic=webRole(type);roles.append(semantic);
             if(!document)text|=editableText(node.Get(),type);
             if(depth==0&&!webBodyFocus(semantic))allowed=false;
