@@ -94,10 +94,18 @@ inline bool chromiumWebIdentity(const QString &identity){
     return false;
 }
 inline bool supportedWebBrowser(const QJsonObject &window){
+    // Terminals cannot expose a web document. Exclude them before any
+    // accessibility IPC, independently of native terminal hint support.
+    const auto app=window["app"].toString().trimmed().toLower();
+    if(QStringList{"org.kde.konsole","konsole","org.gnome.terminal","gnome-terminal","gnome-terminal-server",
+        "org.gnome.console","org.gnome.ptyxis","com.mitchellh.ghostty","ghostty","org.gikey.ghostty",
+        "com.github.wez.wezterm","org.wezfurlong.wezterm","wezterm","wezterm-gui.exe",
+        "com.apple.terminal","com.googlecode.iterm2","io.alacritty","alacritty","alacritty.exe",
+        "net.kovidgoyal.kitty","kitty","windowsterminal.exe","openconsole.exe","conhost.exe"}.contains(app))return false;
     // Discover web views in browsers and embedded apps alike. This only
     // permits a read-only query; document ancestry, URL, editable focus,
     // geometry and hit testing must all pass before any key is captured.
-    return !window["app"].toString().trimmed().isEmpty()
+    return !app.isEmpty()
         &&!window["menu"].toBool()&&!window["popup"].toBool();
 }
 inline bool webTextFocus(const QString &role,bool editable){return editable||QStringList{"entry","password text","combo box","spin button"}.contains(role);}

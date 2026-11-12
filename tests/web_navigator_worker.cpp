@@ -9,10 +9,10 @@
 struct Backend::Private {};
 static QJsonObject context;
 static int actions=0;
-static bool terminal=false;
+static QString appIdentity="fixture";
 Backend::Backend(const Config &,bool):d(std::make_unique<Private>()){}
 Backend::~Backend()=default;
-QJsonObject Backend::snapshot(){return {{"app",terminal?"org.gikey.ghostty":"fixture"},{"pid",1},{"id","fixture"},{"box",QJsonArray{0,0,800,600}},{"clientBox",QJsonArray{0,0,800,600}}};}
+QJsonObject Backend::snapshot(){return {{"app",appIdentity},{"pid",1},{"id","fixture"},{"box",QJsonArray{0,0,800,600}},{"clientBox",QJsonArray{0,0,800,600}}};}
 void Backend::setWebContext(const QJsonObject &window,const QJsonObject &c){context=window.isEmpty()?QJsonObject{}:c;}
 bool Backend::webAction(const QString &,int,bool,bool discard,const QJsonObject &){if(!discard)++actions;return true;}
 static void check(bool b,const char *s){if(!b)throw std::runtime_error(s);}
@@ -20,9 +20,16 @@ template<class F> static void until(F done,int timeout=3000){QElapsedTimer t;t.s
 struct WebNavigatorWorkerTest {
     static void run(){
         Config cfg;cfg.timeoutMs=1000;Backend backend(cfg);WebNavigator nav(backend,cfg,[]{return false;});nav.timer.stop();
-        terminal=true;nav.poll();check(nav.worker.state()==QProcess::NotRunning,"native terminal started a browser query worker");terminal=false;
+        for(auto app:{"org.gikey.ghostty","org.kde.konsole","com.apple.Terminal","WindowsTerminal.exe"}){
+            appIdentity=app;nav.poll();check(nav.worker.state()==QProcess::NotRunning,"terminal started a browser query worker");
+        }appIdentity="fixture";
         nav.worker.setProgram(QCoreApplication::applicationFilePath());nav.worker.setArguments({"--worker"});nav.elapsed.start();nav.worker.start();
         until([&]{return nav.ready;});auto pid=nav.worker.processId();
+        appIdentity="org.kde.konsole";context={{"safe",true}};
+        const auto sequence=nav.sequence;
+        for(int i=0;i<5;++i)nav.poll();
+        check(nav.sequence==sequence&&!nav.waiting&&context.isEmpty(),"Konsole kept querying or retained web input with a ready worker");
+        appIdentity="fixture";
         nav.send(false);nav.pendingKey="d";
         until([&]{return nav.elapsed.elapsed()>520;});nav.poll();
         check(nav.expired&&nav.waiting&&nav.ready,"soft expiry did not retain the in-flight worker");

@@ -206,6 +206,11 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     for(auto app:{"google-chrome","chromium","firefox","whooing-desktop","com.apple.Safari","org.example.embedded-webview"})
         require(supportedWebBrowser({{"app",app}}),"Web document discovery restricted by application name");
     require(!supportedWebBrowser({}),"Missing application admitted for discovery");
+    for(auto app:{"org.kde.konsole","Konsole","org.gnome.Terminal","org.gnome.Console","org.gnome.Ptyxis",
+        "org.gikey.ghostty","com.mitchellh.ghostty","com.apple.Terminal","com.googlecode.iterm2",
+        "com.github.wez.wezterm","org.wezfurlong.wezterm","wezterm-gui.exe","io.alacritty",
+        "net.kovidgoyal.kitty","WindowsTerminal.exe","OpenConsole.exe","conhost.exe"})
+        require(!supportedWebBrowser({{"app",app}}),"Terminal admitted for background web discovery");
     require(!supportedWebBrowser({{"app","whooing-desktop"},{"popup",true}}),"Popup admitted for discovery");
     require(!supportedWebBrowser({{"app","firefox"},{"menu",true}}),"Menu admitted for discovery");
     require(Config().webAuto,"Requested automatic web navigation default disabled");
