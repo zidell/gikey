@@ -1,0 +1,36 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Gikey on-demand input regression</title>
+<style>
+body { font: 20px sans-serif; margin: 40px; }
+input, textarea { font: inherit; border: 2px solid #777; padding: 12px; width: 520px; }
+label { display: block; margin: 24px 0; }
+#status { position: fixed; right: 20px; top: 12px; background: #ffd; padding: 12px; max-width: 55%; }
+#events { white-space: pre-wrap; font: 15px monospace; }
+main { min-height: 5000px; }
+</style>
+<div id="status" role="status">Body leaks: 0 | Scroll: 0</div>
+<h1>On-demand input regression</h1>
+<label>Single line <input aria-label="Single line input"></label>
+<label>Multiline <textarea aria-label="Multiline input" rows="2"></textarea></label>
+<p>Click this text to focus the body; F/D should scroll without leaking letters.</p>
+<p>In an input, test F then Space, Backspace, Shift+A, and Korean composition.</p>
+<div id="events" role="status">Keyboard events appear here.</div>
+<main>Local test only. No input is submitted or stored.</main>
+<script>
+let leaks = 0, events = [];
+function status() {
+  document.querySelector('#status').textContent = `Body leaks: ${leaks} | Scroll: ${Math.round(scrollY)}`;
+}
+for (const type of ['keydown', 'keyup', 'compositionstart', 'compositionend']) {
+  addEventListener(type, event => {
+    const editor = event.target.closest('input,textarea');
+    if (!editor && type === 'keydown' && !event.ctrlKey && !event.altKey && !event.metaKey && /^[fdqxwetr]$/i.test(event.key)) ++leaks;
+    events.push(`${type} ${event.code || ''} ${event.key || ''}${event.repeat ? ' repeat' : ''}`);
+    events = events.slice(-14);
+    document.querySelector('#events').textContent = events.join('\n');
+    status();
+  });
+}
+addEventListener('scroll', status, {passive:true});
+</script>

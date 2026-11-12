@@ -10,6 +10,8 @@ struct NativeKey {
     unsigned code=0; // Primary modifier is normalized to 29(left) / 97(right).
     bool down=false,up=false,repeat=false,otherHeld=false,escape=false,backspace=false,shift=false,capsLock=false,modified=false;
     QString letter;
+    // Lazily copy a deferred physical event, including native flags and repeats.
+    std::function<std::function<bool()>()> retain;
 };
 // Native callbacks pass only scalar metadata; format and write it after the
 // callback returns. Never include ordinary keyboard text in activity reports.
@@ -49,4 +51,8 @@ void configureNativeOverlay(QWidget *widget);
 QJsonObject nativeDiagnostics();
 void openNativePermissionSettings(const QString &kind);
 // Window identity deliberately excludes title and display metadata.
-bool sameWindow(const QJsonObject &a,const QJsonObject &b);
+inline bool sameWindow(const QJsonObject &a,const QJsonObject &b){
+    if(a.isEmpty()||b.isEmpty()||b["locked"].toBool()||b["popup"].toBool())return false;
+    for(auto key:{"id","pid","box","clientBox","nativeBox","nativeClientBox"})if(a[key]!=b[key])return false;
+    return true;
+}

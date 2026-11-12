@@ -15,6 +15,7 @@
 #include <QSet>
 #include <QTimer>
 #include <chrono>
+#include <type_traits>
 #include <dlfcn.h>
 namespace {
 constexpr int64_t marker=0x47495649;
@@ -158,6 +159,10 @@ class MacPlatform:public NativePlatform {
         if(raw==54||raw==55||k.controlSide||k.shift){for(CGKeyCode key=0;key<128;++key)if(key!=raw&&(key==57&&self->capsEnabled?!self->capsDevices.isEmpty():CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState,key))){k.otherHeld=true;break;}}
         k.escape=raw==53;k.backspace=raw==51;k.letter=physicalLetter(raw);
         k.modified=CGEventGetFlags(event)&(kCGEventFlagMaskCommand|kCGEventFlagMaskControl|kCGEventFlagMaskAlternate|kCGEventFlagMaskShift);
+        k.retain=[event]{
+            auto copy=std::shared_ptr<std::remove_pointer_t<CGEventRef>>(CGEventCreateCopy(event),[](CGEventRef e){if(e)CFRelease(e);});
+            return [copy]{if(!copy)return false;CGEventSetIntegerValueField(copy.get(),kCGEventSourceUserData,marker);CGEventPost(kCGSessionEventTap,copy.get());return true;};
+        };
         try{if(self->onKey&&self->onKey(k))return nullptr;}catch(...){self->nativeActivity(NativeActivity::KeyException,type);}
         return event;
     }

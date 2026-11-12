@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "input_session.h"
 #include "logging.h"
-bool sameWindow(const QJsonObject &a,const QJsonObject &b){
-    if(a.isEmpty()||b.isEmpty()||b["locked"].toBool()||b["popup"].toBool())return false;
-    for(auto key:{"id","pid","box","clientBox","nativeBox","nativeClientBox"})if(a[key]!=b[key])return false;
-    return true;
-}
 InputSession::InputSession(const Config &cfg):scrollUp(cfg.up),scrollDown(cfg.down){taps.interval=cfg.tapMs;taps.hold=cfg.holdMs;taps.side=cfg.side=="left"?1:cfg.side=="right"?2:0;chordTrigger.side=taps.side;capsChord=cfg.trigger=="ctrl_capslock";useChord=capsChord||cfg.trigger=="ctrl_shift";}
 void InputSession::cancel(const QString &reason){bool wasActive=mode!=0;if(wasActive)logEvent("input.cancel",{{"reason",reason},{"previous_mode",mode}});mode=0;expected={};pendingWindow=false;taps.reset();chordTrigger.reset();hintShift.reset();scrollRepeat.reset();if(wasActive&&emitEvent)emitEvent("cancel",reason);}
 bool InputSession::valid(){if(mode){auto current=window();if(pendingWindow?(current["pid"]!=expected["pid"]||current["locked"].toBool()):!sameWindow(expected,current))cancel("window-changed");}return mode!=0;}

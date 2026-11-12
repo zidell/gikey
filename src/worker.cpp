@@ -16,7 +16,7 @@ int workerMain(int argc,char **argv){
             std::string line;
             while(std::getline(std::cin,line)){
                 if(line.size()>1024*1024)break;auto data=QByteArray::fromStdString(line);
-                QMetaObject::invokeMethod(&app,[&,data]{QJsonParseError error;auto doc=QJsonDocument::fromJson(data,&error);if(error.error!=QJsonParseError::NoError){send({{"error","Invalid request JSON"}});return;}auto request=doc.object();auto id=request["request_id"].toString();auto operation=request.contains("wanted")?"validate":"collect";
+                QMetaObject::invokeMethod(&app,[&,data]{QJsonParseError error;auto doc=QJsonDocument::fromJson(data,&error);if(error.error!=QJsonParseError::NoError){send({{"error","Invalid request JSON"}});return;}auto request=doc.object();auto id=request["request_id"].toString();auto operation=request["operation"]=="web-context"?"web-context":request.contains("wanted")?"validate":"collect";
                     logEvent("accessibility.request",{{"request_id",id},{"operation",operation},{"window",logWindow(request["window"].toObject())},{"budget_ms",request["budget_ms"]}});
                     auto result=reader.request(request);result["request_id"]=id;
                     QJsonObject details{{"request_id",id},{"operation",operation},{"query_ms",result["query_ms"]},{"visited",result["visited"]},{"targets",result["targets"].toArray().size()}};

@@ -17,12 +17,12 @@ class WebNavigator:public QObject {
     int validationRetries=0;
     int retryDelayMs=0,restartFailures=0;
     QByteArray buffer;
-    QJsonObject requestWindow,armedWindow,armedContext;
-    QString pendingKey,requestId,lastContextState;
+    QJsonObject requestWindow;
+    QString pendingKey,requestId;
     quint64 sequence=0;
-    bool ready=false,waiting=false,verifying=false,expired=false;
+    bool ready=false,waiting=false,expired=false;
     void poll();
-    void send(bool action);
+    void send();
     void receive();
     void disarm(bool stopHold=true,bool replayText=false);
     void failed();

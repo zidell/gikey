@@ -88,6 +88,14 @@ class WindowsPlatform:public NativePlatform {
         if(k.code==29||k.code==97||k.shift||k.capsLock){for(int i=1;i<256;++i)if(i!=VK_CONTROL&&(!k.shift||i!=VK_SHIFT)&&i!=int(vk)&&(active->pressed.contains(i)||(windowsAsyncHeldKey(i)&&(GetAsyncKeyState(i)&0x8000)))){k.otherHeld=true;break;}}
         k.escape=vk==VK_ESCAPE;k.backspace=vk==VK_BACK;k.letter=physicalLetter(scan);
         k.modified=(GetAsyncKeyState(VK_CONTROL)|GetAsyncKeyState(VK_MENU)|GetAsyncKeyState(VK_SHIFT)|GetAsyncKeyState(VK_LWIN)|GetAsyncKeyState(VK_RWIN))&0x8000;
+        const auto original=*e;const bool release=k.up;
+        k.retain=[original,release]{return [original,release]{
+            auto i=keyInput(WORD(original.vkCode),release);
+            i.ki.wScan=WORD(original.scanCode);
+            if(original.scanCode){i.ki.wVk=0;i.ki.dwFlags|=KEYEVENTF_SCANCODE;}
+            if(original.flags&LLKHF_EXTENDED)i.ki.dwFlags|=KEYEVENTF_EXTENDEDKEY;
+            return sendSequence(&i,1);
+        };};
         try{if(active->onKey&&active->onKey(k))return 1;}catch(...){NativeActivity a;a.cause=NativeActivity::KeyException;a.nativeType=unsigned(message);active->activity(a);}
         return CallNextHookEx(nullptr,code,message,data);
     }

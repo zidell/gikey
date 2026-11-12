@@ -6,43 +6,48 @@
 #include <QHash>
 #include <QSet>
 
-// Desktop adapter's input ownership. AX queries stay in WebNavigator's worker;
-// this state machine only uses cached context and window metadata in the hook.
+// Shared native event gate. Idle input needs no accessibility context.
 class WebInputSession {
+    struct Press {quint64 id;unsigned code;QString key;bool command;};
+    struct Record {quint64 press;std::function<bool()> replay;};
     Config cfg;
-    QJsonObject expected,context;
-    PendingWebCommand pending;
-    WebInputQueue queued;
+    QJsonObject expected,forwardExpected,motionContext;
+    QVector<Press> presses;
+    QVector<Record> records;
+    QHash<unsigned,quint64> active;
+    QHash<unsigned,QString> letters;
+    QSet<unsigned> pressed,owned,commands,forwarded;
+    quint64 sequence=0,pendingPress=0;
+    QString pendingKey;
     HeldScroll held;
     ScrollPolicy motion;
-    qint64 motionUntil=0,motionCheck=0;
+    qint64 pendingAt=0,lease=-1,motionUntil=0,motionCheck=0;
     int motionSteps=0;
     double pixelRemainder=0;
-    QJsonObject motionContext;
-    QHash<unsigned,QString> letters;
-    QSet<unsigned> pressed,owned;
-    qint64 lease=-1,pendingAt=0;
-    bool transitioning=false;
     WebKeyAction action(const QString &key) const;
-    QString takeText(bool all);
-    QString takeCommand();
-    QString takeScrollRun();
-    bool plain() const;
-    bool fresh(qint64 now) const;
-    void begin(const QString &key,qint64 now,bool physical=true);
-    void flush(bool all);
-    void reconcile(qint64 now,unsigned current=0);
+    bool sameInputWindow(const QJsonObject &a,const QJsonObject &b) const;
+    bool buffered(quint64 id) const;
+    void retain(const NativeKey &event,quint64 id);
+    bool replayPresses(const QSet<quint64> &ids);
+    void consume(quint64 id);
+    void drain(qint64 now);
+    void resetMotion();
+    void reconcile(unsigned current=0);
 public:
     explicit WebInputSession(const Config &config):cfg(config){}
     std::function<QJsonObject()> window;
     std::function<bool(unsigned)> keyIsDown;
     std::function<void(QString)> emitKey;
     std::function<bool(const WebShortcut &,const QJsonObject &)> shortcut;
+    // Fallback for desktop-free test adapters without native event payloads.
     std::function<bool(const QString &,const QJsonObject &)> replay;
     std::function<bool(const QPointF &,int,const QJsonObject &,bool)> scroll;
+    void configure(const Config &config){cancel();cfg=config;}
     void cancel();
-    void suspend();
-    void setContext(const QJsonObject &w,const QJsonObject &value,qint64 now,bool hints=false);
+    void suspend(){cancel();}
+    void setContext(const QJsonObject &,const QJsonObject &value,qint64,bool=false){
+        if(value.contains("stop_hold")||value["suspend"].toBool())cancel();
+    }
     bool key(const NativeKey &event,qint64 now,bool enabled,bool hints);
     void tick(qint64 now,bool enabled,bool hints);
     bool execute(const QString &key,int steps,bool text,bool discard,const QJsonObject &validation,qint64 now);

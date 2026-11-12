@@ -16,7 +16,7 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     s.shortcut=[&](const WebShortcut &key,const QJsonObject &expected){require(sameWindow(w,expected),"Shortcut crossed windows");chords.append(key);return true;};
     s.scroll=[&](const QPointF &p,int amount,const QJsonObject &expected,bool pixels){require(p==QPointF(875,400)&&sameWindow(w,expected),"Scroll lost validated target");wheels.append({amount,pixels});return true;};
     auto key=[&](unsigned code,QString letter,bool down,qint64 now,bool modified=false){NativeKey e;e.code=code;e.letter=letter;e.down=down;e.up=!down;e.modified=modified;return s.key(e,now,true,false);};
-    require(!key(3,"f",true,0)&&!key(3,"f",false,1),"Inactive mode captured typing");
+    require(!key(4,"g",true,0)&&!key(4,"g",false,1)&&emitted.isEmpty(),"Unbound idle typing requested validation");
     auto arm=[&](qint64 now){s.setContext(w,body,now);};
     arm(10);require(key(3,"f",true,20)&&emitted.last()=="f","Body F not captured");require(key(3,"f",false,21),"Owned keyup leaked");
     require(s.execute("f",5,false,false,body,30)&&wheels.isEmpty(),"Tap emitted an initial wheel jump");
@@ -35,13 +35,13 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     key(3,"f",false,1000);auto stopped=wheels.size();s.tick(1008,true,false);require(wheels.size()==stopped,"Motion continued after long release");s.cancel();
     // A stale body poll must not eat the start of typing in a newly focused editor.
     arm(800);key(3,"f",true,810);key(3,"f",false,811);key(2,"d",true,812);key(2,"d",false,813);key(4,"g",true,814);key(4,"g",false,815);
-    require(s.execute("f",5,true,false,editor,820)&&replayed.join("")=="fdg","Editor fallback lost or reordered typing");s.setContext({},{{"stop_hold",true}},830);
+    require(!s.execute("f",5,true,false,editor,820)&&replayed.join("")=="fdg","Editor fallback lost or reordered typing");s.setContext({},{{"stop_hold",true}},830);
     arm(900);key(7,"x",true,910);key(7,"x",false,911);key(14,"e",true,912);key(14,"e",false,913);
     require(s.execute("x",5,false,false,body,920)&&chords.last().key=="w"&&chords.last().command,"X did not send Command-W");arm(930);
     require(emitted.last()=="e"&&s.execute("e",5,false,false,body,940)&&chords.last().key=="tab"&&chords.last().control&&!chords.last().shift,"Queued E was lost after close");arm(950);
     require(!key(13,"w",true,960,true)&&!key(13,"w",false,961,true),"Modified browser shortcut captured");
     arm(1000);key(3,"f",true,1010);key(3,"f",false,1011);w["id"]="other";require(!s.execute("f",5,false,false,body,1020),"Action crossed windows");w["id"]="1";
-    arm(1100);require(!key(3,"f",true,1701)&&!key(3,"f",false,1702),"Expired lease captured key");
+    arm(1100);require(key(3,"f",true,1701)&&key(3,"f",false,1702),"Cold key after idle did not request validation");require(s.execute("f",5,false,false,body,1710),"Cold body validation failed");s.cancel();
     arm(1800);key(3,"f",true,1810);s.cancel();require(key(3,"f",false,1820),"Cancel leaked owned release");
     arm(1900);NativeKey hint;hint.code=7;hint.letter="x";hint.down=true;require(!s.key(hint,1910,true,true),"Web mode stole hint letter");hint.down=false;hint.up=true;s.key(hint,1911,true,true);
     arm(2000);key(3,"f",true,2010);key(3,"f",false,2011);require(!s.execute("f",5,false,true,{},2020),"Failed query executed command");
@@ -61,8 +61,81 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     require(wheels.isEmpty(),"Suspended context executed without fresh validation");
     require(s.execute("f",5,false,false,body,3020),"Fresh body after AJAX did not resume web mode");arm(3030);s.tick(3046,true,false);require(!wheels.isEmpty(),"Revalidated AJAX body did not scroll");key(3,"f",false,3050);s.cancel();
     arm(3100);s.suspend();key(3,"f",true,3110);key(3,"f",false,3111);auto texts=replayed.size();
-    require(s.execute("f",5,true,false,editor,3120)&&replayed.size()==texts+1&&replayed.last()=="f","Clicking an editor failed to replay typing after recheck");s.cancel();
-    arm(3200);s.suspend();s.setContext({},{{"suspend",true}},3700);require(!key(3,"f",true,3801),"Repeated suspension extended stale capture authority");key(3,"f",false,3802);
+    require(!s.execute("f",5,true,false,editor,3120)&&replayed.size()==texts+1&&replayed.last()=="f","Clicking an editor failed to replay typing after recheck");s.cancel();
+    arm(3200);s.suspend();s.setContext({},{{"suspend",true}},3700);require(key(3,"f",true,3801),"Suspension blocked a fresh physical press");key(3,"f",false,3802);s.cancel();
+    // Raw down/repeat/up and non-letter keys must survive cold validation.
+    {
+        WebInputSession raw(cfg);QStringList actual,original,requests;QJsonObject target=w;
+        raw.window=[&]{return target;};raw.emitKey=[&](QString k){requests.append(k);};
+        raw.shortcut=[](const WebShortcut &,const QJsonObject &){return true;};
+        raw.scroll=[](const QPointF &,int,const QJsonObject &,bool){return true;};
+        auto event=[&](unsigned code,QString letter,bool down,int time,bool modified=false,bool repeat=false){
+            NativeKey e;e.code=code;e.letter=letter;e.down=down;e.up=!down;e.modified=modified;e.repeat=repeat;
+            auto token=QString("%1:%2:%3:%4").arg(code).arg(down).arg(modified).arg(repeat);
+            original.append(token);e.retain=[&,token]{return [&,token]{actual.append(token);return true;};};
+            return raw.key(e,time,true,false);
+        };
+        for(auto extra:{57u,14u}){
+            actual.clear();original.clear();requests.clear();
+            require(event(33,"f",true,4000)&&event(33,"f",false,4001),"Cold command was not owned");
+            require(event(extra,{},true,4002)&&event(extra,{},false,4003),"Space/Backspace escaped the input gate");
+            raw.execute("f",5,true,false,editor,4020);
+            require(actual==original&&requests==QStringList{"f"},"Editor lost or reordered raw punctuation events");
+        }
+        actual.clear();original.clear();requests.clear();
+        event(33,"f",true,4100);event(33,"f",false,4101);
+        event(42,{},true,4102,true);event(30,"a",true,4103,true);event(30,"a",false,4104,true);event(42,{},false,4105);
+        raw.execute("f",5,true,false,editor,4120);
+        require(actual==original,"Shift/IME physical sequence lost flags or event order");
+        actual.clear();original.clear();requests.clear();
+        event(33,"f",true,4200);event(33,"f",true,4201,false,true);
+        raw.execute("f",5,true,false,editor,4220);
+        event(33,"f",true,4230,false,true);event(33,"f",false,4240);
+        require(actual==original&&requests.size()==1,"Held editor fallback lost repeats/up or restarted validation");
+        actual.clear();original.clear();requests.clear();
+        event(33,"f",true,4300);event(33,"f",false,4301);
+        event(34,"g",true,4302);event(34,"g",false,4303);event(57,{},true,4304);event(57,{},false,4305);
+        require(raw.execute("f",5,false,false,body,4320),"Cold body command failed");
+        require(actual==original.mid(2)&&requests.size()==1,"Body command consumed ordinary trailing input");raw.cancel();
+        for(int failure=0;failure<3;++failure){
+            actual.clear();original.clear();requests.clear();event(33,"f",true,4400);event(33,"f",false,4401);
+            if(failure==0)raw.execute("f",5,true,true,{},4420);
+            if(failure==1)raw.tick(5501,true,false);
+            if(failure==2)raw.suspend();
+            require(actual==original,"Failure/timeout/pointer cancellation lost owned input");
+        }
+        actual.clear();original.clear();event(33,"f",true,5600);target["id"]="different";
+        raw.execute("f",5,true,true,{},5620);event(33,"f",false,5630);
+        require(actual.isEmpty(),"Raw fallback crossed into another window");target=w;
+        actual.clear();original.clear();requests.clear();
+        require(!event(33,"f",true,5700,true)&&!event(33,"f",false,5701,true)&&requests.isEmpty(),"Modified first key was intercepted");
+        actual.clear();original.clear();requests.clear();
+        event(33,"f",true,5710);raw.execute("f",5,true,false,editor,5720);
+        require(!event(33,"f",true,5730)&&!event(33,"f",false,5740),"Missing replayed keyup trapped the next physical release");
+        actual.clear();original.clear();requests.clear();
+        event(33,"f",true,5750);
+        for(int i=0;i<520;++i)event(33,"f",true,5751+i,false,true);
+        event(33,"f",false,6300);
+        require(actual==original&&requests.size()==1,"Raw queue overflow lost events or repeated validation");
+        for(auto appId:{"org.kde.konsole","WindowsTerminal.exe","com.apple.Terminal"}){
+            target["app"]=appId;require(!event(33,"f",true,5800)&&!event(33,"f",false,5801),"Terminal cold key was intercepted");
+        }target=w;
+    }
+    {
+        Config custom=cfg;custom.webUp="k";custom.webDown="j";custom.webClose="c";custom.webBack="b";
+        custom.webPrevTab="a";custom.webNextTab="s";custom.webReopen="r";custom.webReload="u";
+        WebInputSession configured(custom);QStringList requests;QVector<WebShortcut> delivered;
+        configured.window=[&]{return w;};configured.emitKey=[&](QString k){requests.append(k);};
+        configured.shortcut=[&](const WebShortcut &chord,const QJsonObject &){delivered.append(chord);return true;};
+        int time=6000;unsigned code=10;
+        for(auto letter:{"c","a","s","r","u"}){NativeKey e;e.code=code++;e.letter=letter;e.down=true;
+            require(configured.key(e,time++,true,false),"Configured cold command leaked");e.down=false;e.up=true;configured.key(e,time++,true,false);}
+        for(int i=0;i<5;++i){require(requests.size()==i+1,"Queued configured command skipped validation");require(configured.execute(requests[i],5,false,false,body,time++),"Configured command failed");}
+        require(requests==QStringList{"c","a","s","r","u"}&&delivered.size()==5,"Configured tab queue reordered commands");
+        require(delivered[0].key=="w"&&delivered[1].key=="tab"&&delivered[1].shift&&delivered[2].key=="tab"&&!delivered[2].shift&&delivered[3].key=="t"&&delivered[4].key=="r","Configured tab commands used wrong native chords");
+        Config disabled=cfg;disabled.webAuto=false;configured.configure(disabled);NativeKey e;e.code=33;e.letter="f";e.down=true;
+        require(!configured.key(e,time,true,false),"Disabled web navigation captured input");
+    }
     // Exercise a whole burst, not just a single direction change: callbacks
     // arrive late while many short presses are already owned and queued.
     for(int delay:{16,80,240}){

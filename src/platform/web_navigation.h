@@ -47,40 +47,6 @@ inline WebShortcut linuxWebShortcut(WebKeyAction action){
     default:return {};
     }
 }
-// Scroll intent is state, not a backlog of wheel requests. Keep the original
-// physical letters separately so an editor recheck can still replay real typing.
-struct PendingWebCommand {
-    QString key,scrollKey,originalText;
-    void clear(){key.clear();scrollKey.clear();originalText.clear();}
-    void begin(const QString &value,bool scroll,bool physical=true){key=value;scrollKey=scroll?value:QString();originalText=physical?value:QString();}
-    bool isScroll() const{return !scrollKey.isEmpty();}
-    void redirectScroll(const QString &value){scrollKey=value;originalText+=value;}
-    QString effective(const QString &heldKey) const {
-        if(!isScroll())return key;
-        return heldKey;
-    }
-};
-// Keep rapid keystrokes in order until a fresh focus check classifies them.
-// Confirmed commands never enter the text replay path; editor fallback replays all.
-class WebInputQueue {
-    QString keys;
-public:
-    void append(const QString &key){keys+=key;}
-    void clear(){keys.clear();}
-    bool isEmpty() const{return keys.isEmpty();}
-    QString takeText(bool all,const QString &up="d",const QString &down="f",const QString &close="x",const QString &back="q",const QString &prevTab="w",const QString &nextTab="e",const QString &reopen="t",const QString &reload="r"){
-        int count=0;while(count<keys.size()&&(all||webKeyAction(keys.mid(count,1),up,down,close,back,prevTab,nextTab,reopen,reload)==WebKeyAction::None))++count;
-        auto text=keys.left(count);keys.remove(0,count);return text;
-    }
-    QString takeScrollRun(const QString &up="d",const QString &down="f",const QString &close="x",const QString &back="q",const QString &prevTab="w",const QString &nextTab="e",const QString &reopen="t",const QString &reload="r"){
-        int count=0;while(count<keys.size()&&webScrollKey(keys.mid(count,1),up,down,close,back,prevTab,nextTab,reopen,reload))++count;
-        auto result=keys.left(count);keys.remove(0,count);return result;
-    }
-    QString takeCommand(const QString &up="d",const QString &down="f",const QString &close="x",const QString &back="q",const QString &prevTab="w",const QString &nextTab="e",const QString &reopen="t",const QString &reload="r"){
-        auto key=keys.left(1);if(key.isEmpty()||webKeyAction(key,up,down,close,back,prevTab,nextTab,reopen,reload)==WebKeyAction::None)return {};
-        keys.remove(0,1);return key;
-    }
-};
 // Chromium identity is descriptive only; web-mode eligibility is determined
 // by the focused accessible document, not an application-name allowlist.
 inline bool chromiumWebIdentity(const QString &identity){
@@ -133,16 +99,9 @@ template<class Keys> inline bool webUnmodified(const Keys &pressed,const QSet<un
     for(auto code:pressed)if(code!=current&&!owned.contains(code))return false;return true;
 }
 enum class WebDisposition { Execute, ReplayText, Drop };
-inline WebDisposition webDisposition(const QJsonObject &previous,const QJsonObject &current,const QRectF &client,bool freshSameWindow){
+inline WebDisposition webDisposition(const QJsonObject &,const QJsonObject &current,const QRectF &client,bool freshSameWindow){
     if(!freshSameWindow)return WebDisposition::Drop;
     if(current["textInput"].toBool())return WebDisposition::ReplayText;
-    if(previous["safe"].toBool()&&webContextSafe(current,client))return WebDisposition::Execute;
-    return WebDisposition::Drop;
-}
-
-enum class WebCapture { Pass, Command, Defer };
-inline WebCapture webCapture(bool armed,bool transitioning,bool bound,bool plain,bool sameWindow){
-    if(!plain||!sameWindow)return WebCapture::Pass;
-    if(transitioning)return WebCapture::Defer;
-    return armed&&bound?WebCapture::Command:WebCapture::Pass;
+    if(webContextSafe(current,client))return WebDisposition::Execute;
+    return WebDisposition::ReplayText;
 }

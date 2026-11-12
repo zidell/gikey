@@ -30,6 +30,7 @@ struct Backend::Private {
         return platform->snapshot();
     }
     bool readOnly=false;
+    ~Private(){web.cancel();}
     Private(Backend *owner,const Config &cfg,bool ro):platform(makeNativePlatform()),session(cfg),web(cfg),readOnly(ro){
         clock.start();lease.start();focusRefresh.start();session.window=[this]{return platform->fastSnapshot();};
         // Do not perform accessibility IPC or drawing inside a native input hook.
