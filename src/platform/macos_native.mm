@@ -10,6 +10,7 @@
 #include "point_guard.h"
 #include "mac_scroll.h"
 #include "mac_window.h"
+#include "mac_keys.h"
 #include "pointer_visibility.h"
 #include "../logging.h"
 #include <QSet>
@@ -35,6 +36,7 @@ class MacPlatform:public NativePlatform {
     bool capsEnabled=false;
     IOHIDManagerRef capsManager=nullptr;
     QSet<IOHIDDeviceRef> capsDevices;
+    void resetPressed(){pressed.clear();if(!capsDevices.isEmpty())pressed.insert(57);}
     static void capsInput(void *context,IOReturn result,void *,IOHIDValueRef value){
         auto self=static_cast<MacPlatform *>(context);if(result!=kIOReturnSuccess||!value)return;
         auto element=IOHIDValueGetElement(value);
@@ -129,7 +131,7 @@ class MacPlatform:public NativePlatform {
             MacPlatform *self;CGEventType type;std::chrono::steady_clock::time_point start=std::chrono::steady_clock::now();
             ~CallbackTiming(){if(type!=kCGEventTapDisabledByTimeout&&type!=kCGEventTapDisabledByUserInput){self->previousCallbackType=unsigned(type);self->previousCallbackMicros=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-start).count();}}
         } timing{self,type};
-        if(type==kCGEventTapDisabledByTimeout||type==kCGEventTapDisabledByUserInput){self->nativeActivity(type==kCGEventTapDisabledByTimeout?NativeActivity::TapTimeout:NativeActivity::TapDisabled,type);if(self->tap&&AXIsProcessTrusted())CGEventTapEnable(self->tap,true);return event;}
+        if(type==kCGEventTapDisabledByTimeout||type==kCGEventTapDisabledByUserInput){self->resetPressed();self->nativeActivity(type==kCGEventTapDisabledByTimeout?NativeActivity::TapTimeout:NativeActivity::TapDisabled,type);if(self->tap&&AXIsProcessTrusted())CGEventTapEnable(self->tap,true);return event;}
         if(CGEventGetIntegerValueField(event,kCGEventSourceUserData)==marker)return event;
         // A finger resting on or lifting off the trackpad sends wheel events
         // that only carry a phase and no motion. They are not user scrolling and
@@ -146,7 +148,7 @@ class MacPlatform:public NativePlatform {
             if(type==kCGEventLeftMouseDown||type==kCGEventRightMouseDown||type==kCGEventOtherMouseDown||(motion&&(CGEventGetIntegerValueField(event,kCGMouseEventDeltaX)!=0||CGEventGetIntegerValueField(event,kCGMouseEventDeltaY)!=0)))self->revealPointer(type,event);
             self->nativeActivity(NativeActivity::Pointer,type,event);return event;}
         NativeKey k;auto raw=CGKeyCode(CGEventGetIntegerValueField(event,kCGKeyboardEventKeycode));k.code=raw==55?29:raw==54?97:4096+raw;
-        if(raw==57&&self->capsEnabled)return event; // Physical edges arrive via HID.
+        if(raw==57)return event; // Lock toggles are not physical edges; Caps chords use HID.
         if(type==kCGEventFlagsChanged){
             auto flags=CGEventGetFlags(event);
             bool down=raw==55?(flags&NX_DEVICELCMDKEYMASK)!=0:raw==54?(flags&NX_DEVICERCMDKEYMASK)!=0:raw==56?(flags&NX_DEVICELSHIFTKEYMASK)!=0:raw==60?(flags&NX_DEVICERSHIFTKEYMASK)!=0:raw==59?(flags&NX_DEVICELCTLKEYMASK)!=0:raw==62?(flags&NX_DEVICERCTLKEYMASK)!=0:CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState,raw);
@@ -156,7 +158,7 @@ class MacPlatform:public NativePlatform {
         if(k.down)self->pressed.insert(raw);if(k.up)self->pressed.remove(raw);
         k.controlSide=raw==59?1:raw==62?2:0;
         k.shift=raw==56||raw==60;
-        if(raw==54||raw==55||k.controlSide||k.shift){for(CGKeyCode key=0;key<128;++key)if(key!=raw&&(key==57&&self->capsEnabled?!self->capsDevices.isEmpty():CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState,key))){k.otherHeld=true;break;}}
+        if(raw==54||raw==55||k.controlSide||k.shift)k.otherHeld=macOtherKeyHeld(raw,CGEventGetFlags(event),self->pressed);
         k.escape=raw==53;k.backspace=raw==51;k.letter=physicalLetter(raw);
         k.modified=CGEventGetFlags(event)&(kCGEventFlagMaskCommand|kCGEventFlagMaskControl|kCGEventFlagMaskAlternate|kCGEventFlagMaskShift);
         k.retain=[event]{
@@ -184,8 +186,8 @@ public:
         require(tap,"macOS 이벤트 탭을 만들지 못했습니다. 손쉬운 사용·입력 모니터링 권한을 확인하세요");
         source=CFMachPortCreateRunLoopSource(nullptr,tap,0);require(source,"macOS 이벤트 소스 생성 실패");CFRunLoopAddSource(CFRunLoopGetMain(),source,kCFRunLoopCommonModes);CGEventTapEnable(tap,true);
         if(capsEnabled)startCapsObserver();
-        lockObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:@"com.apple.screenIsLocked" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){locked=true;nativeActivity(NativeActivity::ScreenLocked);}];
-        unlockObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:@"com.apple.screenIsUnlocked" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){locked=false;nativeActivity(NativeActivity::ScreenUnlocked);}];
+        lockObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:@"com.apple.screenIsLocked" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){locked=true;resetPressed();nativeActivity(NativeActivity::ScreenLocked);}];
+        unlockObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:@"com.apple.screenIsUnlocked" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){locked=false;resetPressed();nativeActivity(NativeActivity::ScreenUnlocked);}];
     }
     QJsonObject snapshot() override {
         @autoreleasepool {
