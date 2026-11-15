@@ -11,6 +11,7 @@
 #include "mac_scroll.h"
 #include "mac_window.h"
 #include "mac_keys.h"
+#include "mac_event_source.h"
 #include "pointer_visibility.h"
 #include "../logging.h"
 #include <QSet>
@@ -33,6 +34,7 @@ QString physicalLetter(CGKeyCode code){
 class MacPlatform:public NativePlatform {
     CFMachPortRef tap=nullptr;CFRunLoopSourceRef source=nullptr;
     QSet<unsigned> pressed;
+    MacEventSource syntheticSource;
     bool capsEnabled=false;
     IOHIDManagerRef capsManager=nullptr;
     QSet<IOHIDDeviceRef> capsDevices;
@@ -234,11 +236,11 @@ public:
         for(CGKeyCode key:{54,55,56,60,58,61,59,62})if(CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState,key))return false;
         CFRef<AXUIElementRef> system(AXUIElementCreateSystemWide());AXUIElementSetMessagingTimeout(system.get(),.08f);AXUIElementRef hit=nullptr;
         if(AXUIElementCopyElementAtPosition(system.get(),point.x(),point.y(),&hit)!=kAXErrorSuccess||!hit)return false;CFRef<AXUIElementRef> ownedHit(hit);pid_t pid=0;if(AXUIElementGetPid(hit,&pid)!=kAXErrorSuccess||pid!=expected["pid"].toInt())return false;
-        CFRef<CGEventSourceRef> source(CGEventSourceCreate(kCGEventSourceStatePrivate));CGPoint p{point.x(),point.y()};
+        auto source=syntheticSource.get();if(!source)return false;CGPoint p{point.x(),point.y()};
         auto post=[&](CGEventRef event){if(!event)return false;CGEventSetIntegerValueField(event,kCGEventSourceUserData,marker);CGEventPost(kCGSessionEventTap,event);return true;};
-        if(wheel){CFRef<CGEventRef> scroll(CGEventCreateScrollWheelEvent(source.get(),kCGScrollEventUnitLine,1,-wheel));if(!scroll)return false;CGEventSetLocation(scroll.get(),p);CGEventSetIntegerValueField(scroll.get(),kCGEventSourceUserData,marker);postWheel(scroll.get());return true;}
-        CFRef<CGEventRef> move(CGEventCreateMouseEvent(source.get(),kCGEventMouseMoved,p,kCGMouseButtonLeft));
-        CFRef<CGEventRef> down(CGEventCreateMouseEvent(source.get(),kCGEventLeftMouseDown,p,kCGMouseButtonLeft));CFRef<CGEventRef> up(CGEventCreateMouseEvent(source.get(),kCGEventLeftMouseUp,p,kCGMouseButtonLeft));if(!down||!up)return false;
+        if(wheel){CFRef<CGEventRef> scroll(CGEventCreateScrollWheelEvent(source,kCGScrollEventUnitLine,1,-wheel));if(!scroll)return false;CGEventSetLocation(scroll.get(),p);CGEventSetIntegerValueField(scroll.get(),kCGEventSourceUserData,marker);postWheel(scroll.get());return true;}
+        CFRef<CGEventRef> move(CGEventCreateMouseEvent(source,kCGEventMouseMoved,p,kCGMouseButtonLeft));
+        CFRef<CGEventRef> down(CGEventCreateMouseEvent(source,kCGEventLeftMouseDown,p,kCGMouseButtonLeft));CFRef<CGEventRef> up(CGEventCreateMouseEvent(source,kCGEventLeftMouseUp,p,kCGMouseButtonLeft));if(!down||!up)return false;
         CGEventSetFlags(down.get(),newTab?(kCGEventFlagMaskCommand|kCGEventFlagMaskShift):0);CGEventSetFlags(up.get(),newTab?(kCGEventFlagMaskCommand|kCGEventFlagMaskShift):0);
         revealPointer();
         return post(move.get())&&post(down.get())&&post(up.get());
@@ -260,11 +262,11 @@ public:
             hits.append({QString::number(id),pid,{box.origin.x,box.origin.y,box.size.width,box.size.height},alpha});
         }
         if(!coordinateHitMatches(expected,point,hits,int(getpid())))return false;
-        CFRef<CGEventSourceRef> source(CGEventSourceCreate(kCGEventSourceStatePrivate));if(!source)return false;
+        auto source=syntheticSource.get();if(!source)return false;
         CGPoint p{point.x(),point.y()};
-        CFRef<CGEventRef> move(CGEventCreateMouseEvent(source.get(),kCGEventMouseMoved,p,kCGMouseButtonLeft));
-        CFRef<CGEventRef> down(CGEventCreateMouseEvent(source.get(),kCGEventLeftMouseDown,p,kCGMouseButtonLeft));
-        CFRef<CGEventRef> up(CGEventCreateMouseEvent(source.get(),kCGEventLeftMouseUp,p,kCGMouseButtonLeft));
+        CFRef<CGEventRef> move(CGEventCreateMouseEvent(source,kCGEventMouseMoved,p,kCGMouseButtonLeft));
+        CFRef<CGEventRef> down(CGEventCreateMouseEvent(source,kCGEventLeftMouseDown,p,kCGMouseButtonLeft));
+        CFRef<CGEventRef> up(CGEventCreateMouseEvent(source,kCGEventLeftMouseUp,p,kCGMouseButtonLeft));
         if(!move||!down||!up||!plainWindow(expected))return false;
         revealPointer();
         for(auto e:{move.get(),down.get(),up.get()}){CGEventSetFlags(e,0);CGEventSetIntegerValueField(e,kCGEventSourceUserData,marker);CGEventPost(kCGSessionEventTap,e);}
@@ -281,19 +283,19 @@ public:
         if(chord.key.isEmpty()||!plainWindow(expected))return false;
         CGKeyCode code=chord.key=="tab"?48:chord.key=="["?33:chord.key=="t"?17:chord.key=="r"?15:13;
         CGEventFlags flags=(chord.control?kCGEventFlagMaskControl:0)|(chord.shift?kCGEventFlagMaskShift:0)|(chord.alt?kCGEventFlagMaskAlternate:0)|(chord.command?kCGEventFlagMaskCommand:0);
-        CFRef<CGEventSourceRef> source(CGEventSourceCreate(kCGEventSourceStatePrivate));
-        for(bool down:{true,false}){CFRef<CGEventRef> event(CGEventCreateKeyboardEvent(source.get(),code,down));if(!event)return false;CGEventSetFlags(event.get(),flags);CGEventSetIntegerValueField(event.get(),kCGEventSourceUserData,marker);CGEventPost(kCGSessionEventTap,event.get());}
+        auto source=syntheticSource.get();if(!source)return false;
+        for(bool down:{true,false}){CFRef<CGEventRef> event(CGEventCreateKeyboardEvent(source,code,down));if(!event)return false;CGEventSetFlags(event.get(),flags);CGEventSetIntegerValueField(event.get(),kCGEventSourceUserData,marker);CGEventPost(kCGSessionEventTap,event.get());}
         // A modifier-bearing key-up still leaves Quartz's synthetic flags set.
         // Release them explicitly so the next plain web key stays unmodified.
-        CFRef<CGEventRef> clear(CGEventCreate(source.get()));if(!clear)return false;
+        CFRef<CGEventRef> clear(CGEventCreate(source));if(!clear)return false;
         CGEventSetType(clear.get(),kCGEventFlagsChanged);CGEventSetFlags(clear.get(),0);CGEventSetIntegerValueField(clear.get(),kCGEventSourceUserData,marker);CGEventPost(kCGSessionEventTap,clear.get());
         return true;
     }
     bool replay(const QString &text,const QJsonObject &expected) override {
         if(!plainWindow(expected))return false;
-        CFRef<CGEventSourceRef> source(CGEventSourceCreate(kCGEventSourceStatePrivate));
+        auto source=syntheticSource.get();if(!source)return false;
         for(auto ch:text){CGKeyCode code=128;for(CGKeyCode k=0;k<50;++k)if(physicalLetter(k)==QString(ch)){code=k;break;}if(code==128)return false;
-            for(bool down:{true,false}){CFRef<CGEventRef> event(CGEventCreateKeyboardEvent(source.get(),code,down));if(!event)return false;CGEventSetFlags(event.get(),0);CGEventSetIntegerValueField(event.get(),kCGEventSourceUserData,marker);CGEventPost(kCGSessionEventTap,event.get());}
+            for(bool down:{true,false}){CFRef<CGEventRef> event(CGEventCreateKeyboardEvent(source,code,down));if(!event)return false;CGEventSetFlags(event.get(),0);CGEventSetIntegerValueField(event.get(),kCGEventSourceUserData,marker);CGEventPost(kCGSessionEventTap,event.get());}
         }
         return true;
     }
@@ -319,8 +321,8 @@ public:
             covered=owner!=expected["pid"].toInt()||QString::number(id)!=expected["id"].toString();break;
         }
         if(covered)return false;
-        CFRef<CGEventSourceRef> source(CGEventSourceCreate(kCGEventSourceStatePrivate));if(!source)return false;
-        auto wheel=macWebWheelEvent(source.get(),point,amount,unit);if(!wheel)return false;
+        auto source=syntheticSource.get();if(!source)return false;
+        auto wheel=macWebWheelEvent(source,point,amount,unit);if(!wheel)return false;
         postWheel(wheel.get());
         return true;
     }
