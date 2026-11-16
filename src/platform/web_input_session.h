@@ -35,6 +35,9 @@ class WebInputSession {
     void reconcile(unsigned current=0);
 public:
     explicit WebInputSession(const Config &config):cfg(config){}
+    bool deferWindow=false;
+    bool awaitingWindow() const{return !expected.isEmpty()&&expected["id"].toString().isEmpty();}
+    bool bindWindow(const QJsonObject &current);
     std::function<QJsonObject()> window;
     std::function<bool(unsigned)> keyIsDown;
     std::function<void(QString)> emitKey;

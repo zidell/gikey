@@ -38,6 +38,7 @@ struct Backend::Private {
         web.window=session.window;
 #ifdef Q_OS_MACOS
         session.deferWindow=true;
+        web.deferWindow=true;
         web.keyIsDown=[this](unsigned code){return platform->keyIsDown(code);};
 #endif
         web.emitKey=[this](QString key){session.emitEvent("web-key",key);};
@@ -80,7 +81,12 @@ struct Backend::Private {
 };
 Backend::Backend(const Config &cfg,bool readOnly):d(std::make_unique<Private>(this,cfg,readOnly)){}
 Backend::~Backend()=default;
-QJsonObject Backend::snapshot(){auto current=d->exactSnapshot(2);if(d->session.awaitingWindow())require(d->session.bindWindow(current),"활성 창이 변경되었습니다");return current;}
+QJsonObject Backend::snapshot(){
+    auto current=d->exactSnapshot(2);
+    if(d->session.awaitingWindow())require(d->session.bindWindow(current),"활성 창이 변경되었습니다");
+    if(d->web.awaitingWindow()&&!d->web.bindWindow(current))return {};
+    return current;
+}
 bool Backend::ready(){return d->session.ready();}
 bool Backend::act(const QPointF &point,int wheel,bool newTab){
     if(!d->session.actAllowed()||!d->platform->actuate(point,wheel,d->session.observation(),newTab))return false;

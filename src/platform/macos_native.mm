@@ -215,8 +215,9 @@ public:
         @autoreleasepool {
             auto front=NSWorkspace.sharedWorkspace.frontmostApplication;if(!front)return {};
             if(locked||[front.bundleIdentifier isEqualToString:@"com.apple.loginwindow"])return {{"locked",true}};
-            // PID alone is enough to defer a new trigger to the main queue.
-            QJsonObject pending{{"pid",int(front.processIdentifier)}};
+            // Keep foreground identity even before an exact AX window exists.
+            // Web keys can then request their first validation on the main queue.
+            QJsonObject pending{{"pid",int(front.processIdentifier)},{"app",QString::fromNSString(front.bundleIdentifier?:@"")}};
             if(focusedSnapshot["pid"]!=pending["pid"])return pending;
             CFRef<CFArrayRef> list(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly|kCGWindowListExcludeDesktopElements,kCGNullWindowID));
             if(list)for(CFIndex i=0;i<CFArrayGetCount(list.get());++i){

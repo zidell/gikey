@@ -3,7 +3,16 @@
 #include <algorithm>
 WebKeyAction WebInputSession::action(const QString &k) const{return webKeyAction(k,cfg.webUp,cfg.webDown,cfg.webClose,cfg.webBack,cfg.webPrevTab,cfg.webNextTab,cfg.webReopen,cfg.webReload);}
 bool WebInputSession::sameInputWindow(const QJsonObject &a,const QJsonObject &b) const{
-    return !a.isEmpty()&&!b.isEmpty()&&!b["locked"].toBool()&&!b["popup"].toBool()&&a["id"]==b["id"]&&a["pid"]==b["pid"];
+    return !a.isEmpty()&&!b.isEmpty()&&!b["locked"].toBool()&&!b["popup"].toBool()&&a["pid"]==b["pid"]&&
+        (a["id"].toString().isEmpty()?a["app"]==b["app"]:a["id"]==b["id"]);
+}
+bool WebInputSession::bindWindow(const QJsonObject &current){
+    if(!awaitingWindow())return false;
+    if(!sameInputWindow(expected,current)||current["id"].toString().isEmpty()||rectFromJson(current["clientBox"]).isEmpty()){
+        // No exact window was established: never replay into an arbitrary window.
+        expected={};cancel();return false;
+    }
+    expected=current;return true;
 }
 bool WebInputSession::buffered(quint64 id) const{return std::any_of(presses.begin(),presses.end(),[&](const Press &p){return p.id==id;});}
 void WebInputSession::retain(const NativeKey &e,quint64 id){
@@ -16,7 +25,7 @@ bool WebInputSession::replayPresses(const QSet<quint64> &ids){
     QVector<Record> deliver;
     for(auto it=records.begin();it!=records.end();)if(ids.contains(it->press)){deliver.append(std::move(*it));it=records.erase(it);}else ++it;
     const auto target=expected;
-    bool ok=window&&sameInputWindow(target,window());
+    bool ok=!target["id"].toString().isEmpty()&&window&&sameInputWindow(target,window());
     if(ok){
         forwardExpected=target;
         for(auto it=active.cbegin();it!=active.cend();++it)if(ids.contains(it.value())&&owned.contains(it.key())&&pressed.contains(it.key())){forwarded.insert(it.key());owned.remove(it.key());commands.remove(it.key());}
@@ -78,7 +87,16 @@ bool WebInputSession::key(const NativeKey &e,qint64 now,bool enabled,bool hints)
     bool command=e.down&&!e.repeat&&!e.modified&&webUnmodified(pressed,commands,e.code)&&action(e.letter)!=WebKeyAction::None&&supportedWebBrowser(current);
     if(pendingKey.isEmpty()&&presses.isEmpty()&&!command){if(e.down)cancel();return false;}
     // During a query, defer all native keys, including punctuation/modifiers.
-    if(expected.isEmpty()||(pendingKey.isEmpty()&&presses.isEmpty()&&command))expected=current;
+    if(expected.isEmpty()||(pendingKey.isEmpty()&&presses.isEmpty()&&command)){
+        expected=current;
+        if(deferWindow){
+            // A cached visible window may no longer own keyboard focus, even
+            // within the same app. Resolve every new physical command outside
+            // the hook before it can use the previous window's motion lease.
+            expected={{"pid",current["pid"]},{"app",current["app"]}};
+            motionUntil=0;pixelRemainder=0;
+        }
+    }
     quint64 id=active.value(e.code);
     if(e.down&&!e.repeat){
         id=++sequence;active[e.code]=id;owned.insert(e.code);presses.append({id,e.code,e.letter,command});
@@ -110,7 +128,7 @@ bool WebInputSession::execute(const QString &k,int steps,bool text,bool discard,
     if(k!=pendingKey||pendingKey.isEmpty())return false;
     const auto box=expected["clientBox"].toArray();
     const auto client=box.size()==4?QRectF(box[0].toDouble(),box[1].toDouble(),box[2].toDouble(),box[3].toDouble()):QRectF();
-    if(now-pendingAt>1000||!sameWindow(expected,window())||!webUnmodified(pressed,commands)||text||discard||!webContextSafe(v,client)){cancel();return false;}
+    if(awaitingWindow()||now-pendingAt>1000||!sameWindow(expected,window())||!webUnmodified(pressed,commands)||text||discard||!webContextSafe(v,client)){cancel();return false;}
     const auto id=pendingPress;
     auto a=action(k);bool ok=true;
     if(a==WebKeyAction::Up||a==WebKeyAction::Down){

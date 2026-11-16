@@ -136,10 +136,49 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
         Config disabled=cfg;disabled.webAuto=false;configured.configure(disabled);NativeKey e;e.code=33;e.letter="f";e.down=true;
         require(!configured.key(e,time,true,false),"Disabled web navigation captured input");
     }
+    // macOS has only foreground PID/app metadata until the queued exact AX
+    // lookup runs. The first key must start that lookup without a hint/cache.
+    for(bool editorFocus:{false,true}){
+        WebInputSession cold(cfg);QJsonObject current{{"pid",w["pid"]},{"app",w["app"]}};
+        QStringList requests,returned;int distance=0;
+        cold.window=[&]{return current;};cold.emitKey=[&](QString k){requests.append(k);};
+        cold.scroll=[&](const QPointF &,int amount,const QJsonObject &target,bool){require(sameWindow(target,w),"Cold scroll used provisional window");distance+=amount;return true;};
+        auto edge=[&](bool down){NativeKey e;e.code=3;e.letter="f";e.down=down;e.up=!down;
+            e.retain=[&,down]{return [&,down]{returned.append(down?"down":"up");return true;};};
+            return cold.key(e,down?100:120,true,false);};
+        require(edge(true)&&edge(false)&&requests==QStringList{"f"}&&cold.awaitingWindow(),"Uncached foreground failed to request first F validation");
+        cold.tick(125,true,false);require(distance==0&&returned.isEmpty(),"Provisional window executed before binding");
+        current=w;require(cold.bindWindow(current)&&!cold.awaitingWindow(),"Exact foreground did not bind cold web input");
+        bool executed=cold.execute("f",5,editorFocus,false,editorFocus?editor:body,130);
+        for(int t=138;t<500;t+=8)cold.tick(t,true,false);
+        if(editorFocus)require(!executed&&returned==QStringList{"down","up"}&&distance==0,"Cold editor fallback lost native edges");
+        else require(executed&&returned.isEmpty()&&distance==240,"Cold body tap failed to complete configured distance");
+    }
+    for(bool missing:{false,true}){
+        WebInputSession cold(cfg);QJsonObject current{{"pid",42},{"app","com.google.Chrome"}};int returned=0;
+        cold.window=[&]{return current;};cold.emitKey=[](QString){};
+        NativeKey e;e.code=3;e.letter="f";e.down=true;e.retain=[&]{return [&]{++returned;return true;};};
+        require(cold.key(e,100,true,false),"Uncached key was not captured");
+        current=missing?QJsonObject{}:w;if(!missing)current["pid"]=99;
+        require(!cold.bindWindow(current)&&returned==0&&!cold.awaitingWindow(),"Failed/changed foreground replayed into an unverified window");
+    }
+    {
+        WebInputSession switched(cfg);switched.deferWindow=true;QJsonObject current=w;int pixels=0;
+        switched.window=[&]{return current;};switched.emitKey=[](QString){};
+        switched.scroll=[&](const QPointF &,int amount,const QJsonObject &target,bool){require(sameWindow(target,current),"Used stale same-app window");pixels+=amount;return true;};
+        NativeKey e;e.code=3;e.letter="f";e.down=true;
+        require(switched.key(e,100,true,false)&&switched.awaitingWindow(),"Cached window bypassed deferred focus lookup");
+        current["id"]="new-same-app-window";
+        require(switched.bindWindow(current)&&switched.execute("f",5,false,false,body,110),"Same-app window switch rejected first F");
+        e.down=false;e.up=true;switched.key(e,120,true,false);
+        for(int t=128;t<500;t+=8)switched.tick(t,true,false);
+        require(pixels==240,"First F after same-app switch lost configured distance");
+    }
     // Exercise a whole burst, not just a single direction change: callbacks
     // arrive late while many short presses are already owned and queued.
-    for(int delay:{16,80,240}){
+    for(bool deferred:{false,true})for(int delay:{16,80,240}){
         Config stressCfg=cfg;stressCfg.steps=5;WebInputSession stress(stressCfg);
+        stress.deferWindow=deferred;
         struct Reply {QString key;qint64 due;};QVector<Reply> replies;
         qint64 time=10000;int positive=0,negative=0;
         stress.window=[&]{return w;};
@@ -154,7 +193,7 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
                 require(stress.key(e,time,true,false),"Alternating burst leaked an owned key");
             }
             if(!replies.isEmpty()&&replies.first().due<=time){
-                auto reply=replies.takeFirst();require(stress.execute(reply.key,5,false,false,body,time),"Delayed burst validation rejected");stress.setContext(w,body,time);
+                auto reply=replies.takeFirst();if(stress.awaitingWindow())require(stress.bindWindow(w),"Burst focus binding failed");require(stress.execute(reply.key,5,false,false,body,time),"Delayed burst validation rejected");stress.setContext(w,body,time);
             }else if(replies.isEmpty()&&elapsed%200==0)stress.setContext(w,body,time);
             stress.tick(time,true,false);
         }
