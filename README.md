@@ -183,6 +183,9 @@ Linux에서는 세로 넘침 또는 세로 스크롤바가 확인된 영역만 �
 
 ## 검증 도구
 
+웹 입력의 통합 검사 범위와 실제 화면 재현 절차는
+[웹 검증 기록](docs/web-validation.md)에 정리합니다.
+
 ```sh
 ./run.sh --doctor
 ./run.sh --check-config
