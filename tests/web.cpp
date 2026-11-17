@@ -163,6 +163,7 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     require(!webUnmodified(QSet<unsigned>{29,32},owned,32),"Physical Ctrl chord intercepted");
     require(webBodyFocus("push button")&&webBodyFocus("check box")&&webBodyFocus("link"),"Non-editable page controls disabled navigation");
     require(webTextFocus("entry",false)&&webTextFocus("text",true)&&!webTextFocus("push button",false),"Input focus confused with page controls");
+    require(webTextFocus("list box",false)&&!webTextFocus("list",false),"Autocomplete keyboard input confused with reading lists");
     for(auto role:{"panel","grouping","list","list item","table cell","article"})require(webBodyFocus(role),"AJAX structural focus disabled body navigation");
     require(transientWebContext({{"safe",false},{"reason","focus-changing"}})&&transientWebContext({{"error","stale node"}}),"AJAX focus replacement lost capture lease");
     require(!transientWebContext({{"textInput",true},{"reason","hidden-node"}})&&!transientWebContext({{"safe",false},{"reason","non-body-role"}}),"Input/chrome focus was treated as a transient body");

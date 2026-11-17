@@ -20,7 +20,7 @@
 #include <type_traits>
 #include <dlfcn.h>
 namespace {
-constexpr int64_t marker=0x47495649;
+constexpr int64_t marker=macSyntheticEventMarker;
 QString physicalLetter(CGKeyCode code){
     switch(code){
 #define K(key,text) case key:return QStringLiteral(text);
@@ -163,9 +163,11 @@ class MacPlatform:public NativePlatform {
         if(raw==54||raw==55||k.controlSide||k.shift)k.otherHeld=macOtherKeyHeld(raw,CGEventGetFlags(event),self->pressed);
         k.escape=raw==53;k.backspace=raw==51;k.letter=physicalLetter(raw);
         k.modified=CGEventGetFlags(event)&(kCGEventFlagMaskCommand|kCGEventFlagMaskControl|kCGEventFlagMaskAlternate|kCGEventFlagMaskShift);
-        k.retain=[event]{
+        k.retain=[event,self]{
             auto copy=std::shared_ptr<std::remove_pointer_t<CGEventRef>>(CGEventCreateCopy(event),[](CGEventRef e){if(e)CFRelease(e);});
-            return [copy]{if(!copy)return false;CGEventSetIntegerValueField(copy.get(),kCGEventSourceUserData,marker);CGEventPost(kCGSessionEventTap,copy.get());return true;};
+            auto source=self->syntheticSource.get();
+            if(copy&&source)markMacReplayEvent(copy.get(),source);
+            return [copy,source]{if(!copy||!source)return false;CGEventPost(kCGSessionEventTap,copy.get());return true;};
         };
         try{if(self->onKey&&self->onKey(k))return nullptr;}catch(...){self->nativeActivity(NativeActivity::KeyException,type);}
         return event;

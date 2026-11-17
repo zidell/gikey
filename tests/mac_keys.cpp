@@ -1,11 +1,39 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "platform/mac_keys.h"
+#include "platform/mac_event_source.h"
+#include "platform/mac_web_focus.h"
 #include "platform/input_session.h"
 #include <QCoreApplication>
 #include <cstdio>
 int main(int argc,char **argv){
     QCoreApplication app(argc,argv);
     try{
+        require(webTextFocus(macWebListRole({}),false),"AXList autocomplete option ancestry admitted web commands");
+        require(!webTextFocus(macWebListRole("AXContentList"),false)&&!webTextFocus(macWebListRole("AXDefinitionList"),false),"Reading lists blocked web navigation");
+        MacEventSource replaySource;
+        auto privateSource=replaySource.get();
+        require(privateSource&&privateSource==replaySource.get(),"Replay source was not reused");
+        require(CGEventSourceGetUserData(privateSource)==macSyntheticEventMarker,"Private source lost its synthetic marker");
+        CFRef<CGEventSourceRef> originalSource(CGEventSourceCreate(kCGEventSourceStateHIDSystemState));
+        CGEventSourceSetUserData(originalSource.get(),0x6465736B);
+        for(bool down:{true,false}){
+            CFRef<CGEventRef> original(CGEventCreateKeyboardEvent(originalSource.get(),14,down));
+            CGEventSetFlags(original.get(),kCGEventFlagMaskShift);
+            CGEventSetIntegerValueField(original.get(),kCGKeyboardEventAutorepeat,down?1:0);
+            const UniChar unicode[]={0xD55C};CGEventKeyboardSetUnicodeString(original.get(),1,unicode);
+            CFRef<CGEventRef> copy(CGEventCreateCopy(original.get()));
+            markMacReplayEvent(copy.get(),privateSource);
+            require(CGEventGetIntegerValueField(copy.get(),kCGEventSourceUserData)==macSyntheticEventMarker&&
+                CGEventGetIntegerValueField(copy.get(),kCGEventSourceStateID)==CGEventSourceGetSourceStateID(privateSource),"Replay retained its original event source");
+            CFRef<CGEventSourceRef> copiedSource(CGEventCreateSourceFromEvent(copy.get()));
+            require(copiedSource&&CGEventSourceGetUserData(copiedSource.get())==macSyntheticEventMarker,"Replay source restored the original tag");
+            UniChar result=0;UniCharCount count=0;CGEventKeyboardGetUnicodeString(copy.get(),1,&count,&result);
+            require(CGEventGetType(copy.get())==CGEventGetType(original.get())&&CGEventGetFlags(copy.get())==CGEventGetFlags(original.get())&&
+                CGEventGetTimestamp(copy.get())==CGEventGetTimestamp(original.get())&&
+                CGEventGetIntegerValueField(copy.get(),kCGKeyboardEventKeycode)==14&&
+                CGEventGetIntegerValueField(copy.get(),kCGKeyboardEventAutorepeat)==(down?1:0)&&count==1&&result==unicode[0],"Source rebinding changed original keyboard payload");
+            require(CGEventGetIntegerValueField(original.get(),kCGEventSourceUserData)==0x6465736B,"Replay mutated the original event");
+        }
         QSet<unsigned> pressed;
         Config cfg;InputSession session(cfg);int triggers=0;
         session.window=[]{return QJsonObject{{"id","window"},{"pid",42}};};

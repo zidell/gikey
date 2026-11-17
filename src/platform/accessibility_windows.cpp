@@ -35,6 +35,9 @@ bool propertyBool(IUIAutomationElement *node,PROPERTYID property,bool cached=tru
 bool scrollable(IUIAutomationElement *node,bool cached=true){return propertyBool(node,UIA_IsScrollPatternAvailablePropertyId,cached)&&(propertyBool(node,UIA_ScrollHorizontallyScrollablePropertyId,cached)||propertyBool(node,UIA_ScrollVerticallyScrollablePropertyId,cached));}
 bool editableText(IUIAutomationElement *node,CONTROLTYPEID type){
     if(type==UIA_EditControlTypeId||type==UIA_ComboBoxControlTypeId||type==UIA_SpinnerControlTypeId||propertyBool(node,UIA_IsPasswordPropertyId,false))return true;
+    // ARIA autocomplete may expose its active option as keyboard focus.
+    // A selectable list ancestor owns typeahead even without a Value pattern.
+    if(type==UIA_ListControlTypeId&&propertyBool(node,UIA_IsSelectionPatternAvailablePropertyId,false)&&webTextFocus("list box",false))return true;
     if(type!=UIA_DocumentControlTypeId&&propertyBool(node,UIA_IsValuePatternAvailablePropertyId,false)&&!propertyBool(node,UIA_ValueIsReadOnlyPropertyId,false))return true;
     ComPtr<IUIAutomationTextPattern> pattern;
     if(FAILED(node->GetCurrentPatternAs(UIA_TextPatternId,IID_PPV_ARGS(&pattern)))||!pattern)return false;

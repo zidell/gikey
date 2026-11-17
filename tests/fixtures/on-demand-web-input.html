@@ -4,6 +4,7 @@
 <style>
 body { font: 20px sans-serif; margin: 40px; }
 input, textarea { font: inherit; border: 2px solid #777; padding: 12px; width: 520px; }
+[contenteditable] { border: 2px solid #777; padding: 12px; max-width: 720px; }
 label { display: block; margin: 24px 0; }
 #status { position: fixed; right: 20px; top: 12px; background: #ffd; padding: 12px; max-width: 55%; }
 #events { white-space: pre-wrap; font: 15px monospace; }
@@ -13,6 +14,20 @@ main { min-height: 5000px; }
 <h1>On-demand input regression</h1>
 <label>Single line <input aria-label="Single line input"></label>
 <label>Multiline <textarea aria-label="Multiline input" rows="2"></textarea></label>
+<p>Autocomplete listbox: click the selected suggestion, then type W/E/T/X.
+The option may own accessibility focus while keyboard input still belongs to the widget.</p>
+<div role="listbox" tabindex="0" aria-label="Autocomplete listbox" aria-activedescendant="suggestion">
+  <div role="option" id="suggestion" aria-selected="true">Selected suggestion</div>
+</div>
+<p>Rich editor without an explicit textbox role. Click inside bold text or the link,
+then type W/E/T/X and Korean composition. No tab change, reload or scroll should occur.</p>
+<div contenteditable="true" aria-label="Rich editor">
+  <p>Editable paragraph with <strong>bold <em>nested text</em></strong>
+  and <a href="#rich-editor-link">an editable link</a>.</p>
+  <div><span>Nested layout group: type here too.</span></div>
+</div>
+<p>Plaintext editable region:</p>
+<div contenteditable="plaintext-only" aria-label="Plaintext editor">Type W/E/T/X here.</div>
 <p>Click this text to focus the body; F/D should scroll without leaking letters.</p>
 <p>In an input, test F then Space, Backspace, Shift+A, and Korean composition.</p>
 <div id="events" role="status">Keyboard events appear here.</div>
@@ -24,7 +39,7 @@ function status() {
 }
 for (const type of ['keydown', 'keyup', 'compositionstart', 'compositionend']) {
   addEventListener(type, event => {
-    const editor = event.target.closest('input,textarea');
+    const editor = event.target.closest('input,textarea,[role="listbox"]') || event.target.isContentEditable;
     if (!editor && type === 'keydown' && !event.ctrlKey && !event.altKey && !event.metaKey && /^[fdqxwetr]$/i.test(event.key)) ++leaks;
     events.push(`${type} ${event.code || ''} ${event.key || ''}${event.repeat ? ' repeat' : ''}`);
     events = events.slice(-14);

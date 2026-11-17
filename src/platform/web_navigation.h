@@ -74,7 +74,7 @@ inline bool supportedWebBrowser(const QJsonObject &window){
     return !app.isEmpty()
         &&!window["menu"].toBool()&&!window["popup"].toBool();
 }
-inline bool webTextFocus(const QString &role,bool editable){return editable||QStringList{"entry","password text","combo box","spin button"}.contains(role);}
+inline bool webTextFocus(const QString &role,bool editable){return editable||QStringList{"entry","password text","combo box","spin button","list box"}.contains(role);}
 inline bool webBodyFocus(const QString &role){
     return QStringList{"document web","link","paragraph","static","text","section","heading","image","push button","push button menu","button","toggle button","check box","radio button","page tab","slider","panel","grouping","list","list item","table","table row","table cell","article","caption","label","embedded"}.contains(role);
 }

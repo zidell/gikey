@@ -4,6 +4,7 @@
 #include "mac_ax.h"
 #include "web_navigation.h"
 #include "web_focus.h"
+#include "mac_web_focus.h"
 #include "web_hints.h"
 #include "terminal_panes.h"
 #include "mac_terminal.h"
@@ -144,6 +145,15 @@ struct Accessibility::Private {
             auto role=axText(node.get(),kAXRoleAttribute);
             roles.append(role);
             text|=QStringList{"AXTextField","AXTextArea","AXComboBox","AXSearchField"}.contains(role)||axBool(node.get(),CFSTR("AXEditable"),false);
+            if(role=="AXList")text|=webTextFocus(macWebListRole(axText(node.get(),kAXSubroleAttribute,true)),false);
+            if(!text){
+                // Chromium exposes editable descendants (including layout groups
+                // and styled text in WYSIWYG editors) through this reference;
+                // they need not have a text-field role or an AXEditable boolean.
+                // AXValue is not evidence: Chrome also makes layout values settable.
+                auto editor=axAttribute(node.get(),CFSTR("AXEditableAncestor"));
+                text=editor&&CFGetTypeID(editor.get())==AXUIElementGetTypeID();
+            }
             if(depth==0&&!QStringList{"AXWebArea","AXLink","AXStaticText","AXGroup","AXHeading","AXImage","AXButton","AXCheckBox","AXRadioButton","AXSlider","AXTab"}.contains(role))allowed=false;
             if(QStringList{"AXMenu","AXMenuBar","AXMenuItem","AXToolbar","AXDialog","AXSheet"}.contains(role))allowed=false;
             if(role=="AXWebArea"){if(document)return unavailable("nested-document");document=node;}
@@ -154,7 +164,7 @@ struct Accessibility::Private {
             node=CFRef<AXUIElementRef>((AXUIElementRef)CFRetain(parent.get()));
         }
         if(!reached||!CFEqual(window.get(),currentRoot(w).get()))return unavailable("focus-changing");
-        if(text)return {{"safe",false},{"textInput",true},{"focus",focusId}};
+        if(text)return {{"safe",false},{"textInput",true},{"focus",focusId},{"focusRole",roles.value(0)},{"focusPath",QJsonArray::fromStringList(roles)}};
         if(!allowed||!document)return unavailable(allowed?"no-document":"non-body-role");
         auto urlValue=axAttribute(document.get(),kAXURLAttribute);QString url;
         if(urlValue&&CFGetTypeID(urlValue.get())==CFURLGetTypeID())url=QString::fromCFString(CFURLGetString((CFURLRef)urlValue.get()));
@@ -178,6 +188,7 @@ struct Accessibility::Private {
         }
         if(!found)return unavailable("scroll-target-changing");
         QJsonObject result{{"safe",true},{"focus",focusId},{"document",QString::number(CFHash(document.get()))},{"viewport",rectToJson(page)},{"scrollPoint",QJsonArray{point.x(),point.y()}}};
+        result["focusRole"]=roles.value(0);result["focusPath"]=QJsonArray::fromStringList(roles);
         if(!webContextSafe(result,client))return unavailable("invalid-viewport");
         return result;
     }
