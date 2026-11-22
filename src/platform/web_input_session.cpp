@@ -8,7 +8,9 @@ bool WebInputSession::sameInputWindow(const QJsonObject &a,const QJsonObject &b)
 }
 bool WebInputSession::bindWindow(const QJsonObject &current){
     if(!awaitingWindow())return false;
-    if(!sameInputWindow(expected,current)||current["id"].toString().isEmpty()||rectFromJson(current["clientBox"]).isEmpty()){
+    const auto box=current["clientBox"].toArray();
+    const auto client=box.size()==4?QRectF(box[0].toDouble(),box[1].toDouble(),box[2].toDouble(),box[3].toDouble()):QRectF();
+    if(!sameInputWindow(expected,current)||current["id"].toString().isEmpty()||client.isEmpty()){
         // No exact window was established: never replay into an arbitrary window.
         expected={};cancel();return false;
     }

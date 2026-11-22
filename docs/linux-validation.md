@@ -363,3 +363,11 @@ Ghostty의 실제 Zellij 화면(desk 캡처, 2560×1439)에서 아래쪽 접힌 
 공통 이미지 인식기를 사용하는 Linux·macOS에 적용된다. Windows는 이
 이미지 인식기를 연결하지 않으므로 동작 변경이 없다. macOS·Windows의
 로컬 빌드·실행 및 수정 후 실제 키 입력을 통한 패널 선택은 검증하지 않았다.
+
+Linux 최종 빌드 성공. 전체 CTest 19개 중 18개 통과(terminal·kwin-module 포함).
+새 원격 커밋의 `web-pipeline`은 `Editor reordered events or scrolled`로 실패했으며,
+`origin/main`의 원본 `web_input_session.cpp`를 별도로 컴파일해 같은 테스트에
+연결해도 동일하게 실패했다. 이번 패널 변경과 무관한 기존 실패로 기록한다.
+원격 갱신으로 KWin 모듈에 생긴 `rectFromJson` 미해결 링크는 같은 파일의
+기존 `execute()`와 동일한 좌표 변환으로 바꿔 복구했다. 좌표 판정은 동일하며
+새 외부 심볼 의존성을 만들지 않는다.
