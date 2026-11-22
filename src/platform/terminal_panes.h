@@ -27,6 +27,17 @@ inline QVector<QRect> terminalPaneFrames(const QImage &input,bool requireLayout=
     auto edgeData=edges.constData();
     auto vertical=[&](int x,int y){return edgeData[y*w+x]&1;};
     auto horizontal=[&](int x,int y){return bool(edgeData[y*w+x]&2);};
+    // Long titles can occupy most of a frame's horizontal stroke. A long
+    // uninterrupted remainder still distinguishes the frame from text; the
+    // callers also require paired sides or both collapsed-title corner stems.
+    auto stroke=[&](int left,int right,int y){
+        int count=0,run=0,longest=0;
+        for(int x=left+4;x<right-3;++x){
+            if(horizontal(x,y)){++count;longest=std::max(longest,++run);}else run=0;
+        }
+        int span=right-left-8;
+        return count>span*.45||longest>=std::max(40.,span*.15)?count:0;
+    };
     struct Side{int x,top,bottom;};QVector<Side> sides;
     for(int x=3;x<w-3;++x){
         int start=-1,last=-1;
@@ -42,9 +53,9 @@ inline QVector<QRect> terminalPaneFrames(const QImage &input,bool requireLayout=
     for(auto &l:sides)for(auto &r:sides){
         if(r.x-l.x<100||std::abs(l.top-r.top)>4||std::abs(l.bottom-r.bottom)>4)continue;
         auto cap=[&](int edge){int best=-1,bestCount=0;
-            for(int y=std::max(3,edge-12);y<=std::min(h-4,edge+12);++y){int count=0;for(int x=l.x+4;x<r.x-3;++x)count+=horizontal(x,y);
+            for(int y=std::max(3,edge-12);y<=std::min(h-4,edge+12);++y){int count=stroke(l.x,r.x,y);
                 if(count>bestCount){bestCount=count;best=y;}}
-            return bestCount>(r.x-l.x-8)*.45?best:-1;
+            return best;
         };
         int top=cap(std::min(l.top,r.top)),bottom=cap(std::max(l.bottom,r.bottom));
         if(top<0||bottom-top<60)continue;
@@ -77,8 +88,7 @@ inline QVector<QRect> terminalPaneFrames(const QImage &input,bool requireLayout=
         if(y<3||y>=h-3)return false;
         for(auto &other:expanded)if(y>=other.top()-5&&y<=other.bottom()+5&&
             anchor.left()<other.right()-8&&anchor.right()>other.left()+8)return false;
-        int count=0;for(int x=anchor.left()+4;x<anchor.right()-3;++x)count+=horizontal(x,y);
-        if(count<(anchor.width()-8)*.45)return false;
+        if(!stroke(anchor.left(),anchor.right(),y))return false;
         auto stem=[&](int edge){for(int x=std::max(3,edge-2);x<=std::min(w-4,edge+2);++x)
             for(int dy=-10;dy<=10;++dy)if(std::abs(dy)>=2&&y+dy>=3&&y+dy<h-3&&vertical(x,y+dy))return true;
             return false;};

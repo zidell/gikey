@@ -69,6 +69,15 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     require(shiftedTitles.size()==5&&shiftedTitles[0].id!=collapsedTargets[0].id,"Collapsed title identity ignored its window");
     TerminalPaneSnapshot stackSnapshot;auto stackCached=stackSnapshot.collect(window,collapsed);
     for(auto &entry:stackCached)require(stackSnapshot.validate(window,entry,collapsed),"Focused stack title revalidation failed");
+    auto longTitles=collapsed;
+    {QPainter p(&longTitles);for(int y:{30,90,540})p.fillRect(40,y-2,550,5,Qt::black);}
+    auto longTitleTargets=terminalPaneTargets(window,longTitles);
+    require(longTitleTargets.size()==5,"Long expanded/collapsed titles broke the stack title chain");
+    TerminalPaneSnapshot longTitleSnapshot;auto longTitleCached=longTitleSnapshot.collect(window,longTitles);
+    for(auto &entry:longTitleCached)require(longTitleSnapshot.validate(window,entry,longTitles),"Long title failed fresh frame validation");
+    auto mixedTitles=image;
+    {QPainter p(&mixedTitles);p.fillRect(35,18,275,5,QColor("#202020"));p.fillRect(435,18,275,5,QColor("#202020"));}
+    require(terminalPaneTargets(window,mixedTitles).size()==2,"Long titles discarded the entire tiled layout");
     auto beforeExpand=collapsedTargets[0].id;
     QImage switched(800,600,QImage::Format_RGB32);switched.fill(Qt::black);
     {QPainter p(&switched);p.setPen(Qt::gray);p.drawRect(10,30,780,420);
