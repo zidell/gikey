@@ -81,7 +81,7 @@ inline bool webBodyFocus(const QString &role){
 inline bool webPageUrl(const QString &value){auto url=QUrl(value);return url.isValid()&&QStringList{"http","https","file"}.contains(url.scheme().toLower());}
 inline bool webContextSafe(const QJsonObject &context,const QRectF &client){
     auto coordinates=context["viewport"].toArray();auto box=coordinates.size()==4?QRectF(coordinates[0].toDouble(),coordinates[1].toDouble(),coordinates[2].toDouble(),coordinates[3].toDouble()):QRectF();auto point=context["scrollPoint"].toArray();
-    return point.size()==2&&box.contains(QPointF(point[0].toDouble(),point[1].toDouble()))&&context["safe"].toBool()&&!context["focus"].toString().isEmpty()&&!context["document"].toString().isEmpty()&&!box.isEmpty()&&client.contains(box)&&box.width()>=100&&box.height()>=100;
+    return point.size()==2&&box.contains(QPointF(point[0].toDouble(),point[1].toDouble()))&&context["safe"].toBool()&&!context["focus"].toString().isEmpty()&&!context["document"].toString().isEmpty()&&!box.isEmpty()&&client.adjusted(-1,-1,1,1).contains(box)&&box.width()>=100&&box.height()>=100;
 }
 // A transient accessibility update is not evidence that the user left the
 // document. Retain only the short-lived capture lease; every action still
