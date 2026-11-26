@@ -371,3 +371,32 @@ Linux 최종 빌드 성공. 전체 CTest 19개 중 18개 통과(terminal·kwin-m
 원격 갱신으로 KWin 모듈에 생긴 `rectFromJson` 미해결 링크는 같은 파일의
 기존 `execute()`와 동일한 좌표 변환으로 바꿔 복구했다. 좌표 판정은 동일하며
 새 외부 심볼 의존성을 만들지 않는다.
+
+위에 "이번 변경과 무관한 기존 실패"로 기록한 `web-pipeline`의
+`Editor reordered events or scrolled`는 해결했다. 재전달 순서는 처음부터
+정상이었고 실제 실패 조건은 같은 검사의 뒷부분인 `p.pixels==stopped`였다.
+즉 에디터 구간에서 148px이 스크롤됐다. 원인은 이전 누름이 `execute()`에서
+잡아 둔 motion lease(`motionUntil`, 600ms)가 다음 물리 누름으로 넘어가,
+검증이 끝나기 전에 `tick()`이 묵은 `motionContext`로 스크롤을 시작한 것이다.
+포커스가 이미 입력칸으로 옮겨간 뒤에도 80ms 동안 스크롤이 나간다.
+`deferWindow` 경로에는 같은 취지의 처리가 이미 있었고(이전 창의 motion
+lease를 쓰지 못하게 함) 이를 모든 새 물리 누름으로 확장했다.
+
+`motionUntil`을 0으로 만드는 방식은 쓰지 않았다. 그렇게 하면 `execute()`가
+매번 lease 만료 분기를 타 `motion.resume()`과 `pixelRemainder=0`으로
+소수점 누적분을 버리고, `web-input`의 교대 연속 탭에서 설정 거리가 탭당
+약 0.25px씩 모자라 12탭 누적 3px(2877/2880)로 실패했다. 대신 `motionPending`
+플래그를 두어 `tick()`의 픽셀 전달만 막고 lease와 양쪽 누적분은 보존했다.
+짧게 뗀 누름은 `ScrollPolicy`가 설정 단위를 끝까지 갚으므로 검증이 늦어도
+거리는 정확히 유지된다. 게이트는 `execute()`의 검증 성공과 `resetMotion()`에서
+해제한다.
+
+검증: Linux 전체 CTest **19개 전부 통과**(이전 18/19). 임시 진단 출력은 모두
+걷어내고 테스트 파일은 원복한 상태에서 재빌드해 확인했다. macOS·Windows는
+코드 확인만 했고 실행은 검증하지 않았다.
+
+빌드 주의: `run.sh`가 `${XDG_CACHE_HOME:-$HOME/.cache}`를 쓰는데 Ghostty
+(AppImage) 안의 셸에서는 `XDG_CACHE_HOME`이 `~/.cache/AppImage-Cache`로
+설정돼 있다. 그대로 빌드하면 평소 경로가 아닌 곳에 전체 재빌드되고 그
+바이너리가 실행된다(로그는 정상 경로에 쌓여 눈치채기 어렵다). 터미널에서는
+`env -u XDG_CACHE_HOME ./run.sh` 또는 `env -u XDG_CACHE_HOME gikey-launch`를 쓴다.
