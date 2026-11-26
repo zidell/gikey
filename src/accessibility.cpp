@@ -306,7 +306,7 @@ struct Accessibility::Private {
         return true;
     }
     QJsonObject webContext(const QJsonObject &window){
-        if(!supportedWebBrowser(window)||window["menu"].toBool()||window["popup"].toBool())return {{"safe",false}};
+        if(!supportedWebBrowser(window)||window["menu"].toBool()||window["popup"].toBool())return {{"safe",false},{"reason","unsupported-window"}};
         prepare(window);
         auto focused=[&](AtspiAccessible *scope){
             QVector<Ref<AtspiAccessible>> result;
@@ -383,15 +383,15 @@ struct Accessibility::Private {
             // node is still retried rather than treated as confirmed body focus.
             if(state(states.get(),ATSPI_STATE_DEFUNCT)||(role=="document web"&&!state(states.get(),ATSPI_STATE_VISIBLE))||(nodeId(node.get())==nodeId(root.get())&&!isVisible(states.get())))return {{"safe",false},{"reason","hidden-node"}};
             if(webTextFocus(role,state(states.get(),ATSPI_STATE_EDITABLE)))return {{"safe",false},{"textInput",true},{"focus",focusId}};
-            if(QStringList{"terminal","application","list box","menu","popup menu"}.contains(role))return {{"safe",false}};
+            if(QStringList{"terminal","application","list box","menu","popup menu"}.contains(role))return {{"safe",false},{"reason","blocking-role"},{"focusRole",role}};
             if(depth==0&&!webBodyFocus(role))return {{"safe",false},{"reason","non-body-role"},{"focusRole",role}};
-            if(role=="document web"){if(document)return {{"safe",false}};document=node;}
+            if(role=="document web"){if(document)return {{"safe",false},{"reason","nested-document"}};document=node;}
             chain.prepend(node);
             if(nodeId(node.get())==nodeId(root.get())){reached=true;break;}
             node=cachedParent(node.get());
         }
         require(reached&&document,"웹 본문 밖에 포커스가 있습니다");
-        if(!implicitBody&&!webPageUrl(documentUrl(document.get())))return {{"safe",false}};
+        if(!implicitBody&&!webPageUrl(documentUrl(document.get())))return {{"safe",false},{"reason","document-url"},{"diagnostic",QJsonObject{{"url",documentUrl(document.get())}}}};
         auto view=implicitBody?bodyView:documentViewport(chain,document.get(),window);auto viewport=view.box;auto transform=view.transform;auto webType=view.type;
         nodeCoordinates.insert(nodeId(document.get()),webType);
         QPointF scrollPoint;bool pointFound=false;
@@ -407,7 +407,7 @@ struct Accessibility::Private {
         }
         if(!pointFound)return {{"safe",false},{"reason","scroll-target-changing"}};
         QJsonObject result{{"focusKind",implicitBody?"document-default":"element"},{"scrollPoint",QJsonArray{scrollPoint.x(),scrollPoint.y()}},{"safe",true},{"focus",focusId},{"document",nodeId(document.get())},{"viewport",rectToJson(viewport)}};
-        if(!webContextSafe(result,rectFromJson(window["clientBox"])))return {{"safe",false}};
+        if(!webContextSafe(result,rectFromJson(window["clientBox"])))return {{"safe",false},{"reason","geometry"},{"diagnostic",QJsonObject{{"viewport",result["viewport"]},{"scrollPoint",result["scrollPoint"]},{"clientBox",window["clientBox"]},{"focusKind",result["focusKind"]}}}};
         webDocument=document;webViewport=viewport;webTransform=transform;return result;
     }
     QJsonObject collect(const QJsonObject &window,bool pageOnly=false,bool chromeOnly=false,bool standardOnly=false){

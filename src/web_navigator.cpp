@@ -70,7 +70,7 @@ void WebNavigator::receive(){
             bool delivered=backend.webAction(key,cfg.steps,text,decision==WebDisposition::Drop,result);
             logEvent("web.action",{{"key",key},{"replayed",text},{"discarded",decision==WebDisposition::Drop},{"delivered",delivered},
                 {"safe",result["safe"]},{"textInput",result["textInput"]},{"reason",result["reason"]},
-                {"focusRole",result["focusRole"]},{"focusPath",result["focusPath"]},{"validation_ms",pendingElapsed.elapsed()}});
+                {"focusRole",result["focusRole"]},{"focusPath",result["focusPath"]},{"diagnostic",result["diagnostic"]},{"error",result["error"]},{"validation_ms",pendingElapsed.elapsed()}});
         }catch(const std::exception &e){logEvent("web.reply_failed",{{"error",QString::fromUtf8(e.what())}},"debug");failed();}
     }
 }
