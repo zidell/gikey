@@ -22,7 +22,7 @@ void WebInputSession::retain(const NativeKey &e,quint64 id){
     else if(e.down&&!e.letter.isEmpty()&&replay){auto text=e.letter;auto target=expected;records.append({id,[this,text,target]{return replay(text,target);}});}
     if(records.size()>512)cancel();
 }
-void WebInputSession::resetMotion(){held.reset();motion.reset();lease=-1;motionUntil=0;motionCheck=0;pixelRemainder=0;motionContext={};}
+void WebInputSession::resetMotion(){held.reset();motion.reset();lease=-1;motionUntil=0;motionCheck=0;pixelRemainder=0;motionContext={};motionPending=false;}
 bool WebInputSession::replayPresses(const QSet<quint64> &ids){
     QVector<Record> deliver;
     for(auto it=records.begin();it!=records.end();)if(ids.contains(it->press)){deliver.append(std::move(*it));it=records.erase(it);}else ++it;
@@ -103,6 +103,12 @@ bool WebInputSession::key(const NativeKey &e,qint64 now,bool enabled,bool hints)
     if(e.down&&!e.repeat){
         id=++sequence;active[e.code]=id;owned.insert(e.code);presses.append({id,e.code,e.letter,command});
         if(command){commands.insert(e.code);if(webScrollKey(e.letter,cfg.webUp,cfg.webDown,cfg.webClose,cfg.webBack,cfg.webPrevTab,cfg.webNextTab,cfg.webReopen,cfg.webReload)){
+            // A new physical press must be validated before it can scroll;
+            // the previous press's lease would otherwise scroll on a focus
+            // that has since moved into a text input. The lease itself and
+            // both sub-pixel carries stay intact so a released press still
+            // delivers exactly its configured unit once validated.
+            motionPending=true;
             held.press(e.code,now);motion.press(e.code,action(e.letter)==WebKeyAction::Down?1:-1,now);
         }else resetMotion();}
     }
@@ -116,7 +122,7 @@ void WebInputSession::tick(qint64 now,bool enabled,bool hints){
     if(!enabled||hints||!sameInputWindow(expected,window())||(!pendingKey.isEmpty()&&now-pendingAt>1000)){cancel();return;}
     bool plain=webUnmodified(pressed,commands);
     if(!plain){motionUntil=0;pixelRemainder=0;}
-    if(motionUntil>now&&lease>=0&&now-lease<ScrollValidation::leaseMs){
+    if(!motionPending&&motionUntil>now&&lease>=0&&now-lease<ScrollValidation::leaseMs){
         pixelRemainder+=motion.frame(motionSteps,now)*48.0/120.0;
         int pixels=int(std::lround(pixelRemainder));pixelRemainder-=pixels;
         if(pixels){auto p=motionContext["scrollPoint"].toArray();if(!scroll({p[0].toDouble(),p[1].toDouble()},pixels,expected,true)){cancel();return;}}
@@ -136,6 +142,7 @@ bool WebInputSession::execute(const QString &k,int steps,bool text,bool discard,
     if(a==WebKeyAction::Up||a==WebKeyAction::Down){
         if(steps<1||steps>20){cancel();return false;}
         if(motion.code()){
+            motionPending=false;
             if(motionUntil<=now){motion.resume(now);pixelRemainder=0;}
             motionContext=v;motionSteps=steps;lease=now;motionUntil=now+ScrollValidation::leaseMs;
             held.repeated(now,ScrollValidation::renewMs);motionCheck=now+ScrollValidation::renewMs;

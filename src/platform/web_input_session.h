@@ -22,6 +22,8 @@ class WebInputSession {
     HeldScroll held;
     ScrollPolicy motion;
     qint64 pendingAt=0,lease=-1,motionUntil=0,motionCheck=0;
+    // A new physical press may not scroll on the previous press's lease.
+    bool motionPending=false;
     int motionSteps=0;
     double pixelRemainder=0;
     WebKeyAction action(const QString &key) const;
