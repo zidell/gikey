@@ -46,20 +46,38 @@ inline QPointF accessibleWindowOffset(const QRectF &root,const QJsonObject &wind
     throw std::runtime_error("접근성 좌표와 활성 창 배율이 일치하지 않습니다");
 }
 
-// Some Wayland toolkits omit ACTIVE for every window. Match the compositor's
-// foreground PID (in the adapter), exact caption and measured dimensions; never
-// choose an arbitrary window when two candidates have the same identity.
+inline bool chromiumAppAccessibleTitle(const QString &title,const QJsonObject &native){
+    const auto app=native["app"].toString(),caption=native["title"].toString();
+    if(caption.isEmpty()||(!app.startsWith("chrome-")&&!app.startsWith("chromium-")))return false;
+    // Chromium app windows may append a label only to the accessible title.
+    const auto prefix=caption+QStringLiteral(" - ");
+    return title.startsWith(prefix)&&title.size()>prefix.size();
+}
+
+// AT-SPI may omit ACTIVE or leave it on a different window in the same process.
+// Prefer the compositor's caption and measured geometry when they identify a window.
 struct AccessibleWindowEvidence {QString title;QRectF box;bool showing=false,active=false;};
 inline int accessibleWindowIndex(const QVector<AccessibleWindowEvidence> &windows,const QJsonObject &native){
-    int chosen=-1,count=0;
-    for(int i=0;i<windows.size();++i)if(windows[i].showing&&windows[i].active){chosen=i;++count;}
-    if(count)return count==1?chosen:-2;
-    auto title=native["title"].toString();if(title.isEmpty())return -1;
-    for(int i=0;i<windows.size();++i){auto &w=windows[i];if(!w.showing||w.title!=title)continue;
-        try{accessibleWindowOffset(w.box,native);}catch(const std::exception &){continue;}
-        chosen=i;++count;
+    enum class Match { None, Active, ChromiumAppTitle, Caption, ActiveCaption };
+    const auto caption=native["title"].toString();
+    Match best=Match::None;
+    int chosen=-1;
+    for(int i=0;i<windows.size();++i){
+        const auto &w=windows[i];
+        if(!w.showing)continue;
+        auto match=w.active?Match::Active:Match::None;
+        const bool exact=!caption.isEmpty()&&w.title==caption;
+        if(exact||chromiumAppAccessibleTitle(w.title,native)){
+            try{
+                accessibleWindowOffset(w.box,native);
+                match=exact?(w.active?Match::ActiveCaption:Match::Caption):Match::ChromiumAppTitle;
+            }catch(const std::exception &){}
+        }
+        if(match==Match::None)continue;
+        if(match>best){best=match;chosen=i;}
+        else if(match==best)chosen=-2;
     }
-    return count>1?-2:chosen;
+    return chosen;
 }
 
 // Embedded renderers may only expose window-local positions on Wayland.

@@ -32,6 +32,19 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     candidates[1].box={0,0,400,300};require(accessibleWindowIndex(candidates,nativeWindow)==-1,"Wrong-size window accepted");
     candidates[0].active=true;require(accessibleWindowIndex(candidates,nativeWindow)==0,"Explicit toolkit ACTIVE selection changed");
     candidates[1].active=true;require(accessibleWindowIndex(candidates,nativeWindow)==-2,"Multiple ACTIVE windows accepted");
+    auto webApp=QJsonObject{{"app","chrome-mail.google.com__-Default"},{"title","Inbox - Gmail"},
+                           {"clientBox",rectToJson({823,594,1405,1109})}};
+    QVector<AccessibleWindowEvidence> chromeWindows{{"Browser page",{0,0,2069,1629},true,true},
+                                                   {"Inbox - Gmail - Profile",{0,0,1405,1109},true,false}};
+    require(accessibleWindowIndex(chromeWindows,webApp)==1,"Stale Chromium ACTIVE beat the Gmail window");
+    chromeWindows[0].box=chromeWindows[1].box;
+    require(accessibleWindowIndex(chromeWindows,webApp)==1,"Stale Chromium ACTIVE beat a same-size app window");
+    chromeWindows.append(chromeWindows[1]);
+    require(accessibleWindowIndex(chromeWindows,webApp)==-2,"Ambiguous Chromium app windows were accepted");
+    chromeWindows[2].title="Inbox - Gmail";
+    require(accessibleWindowIndex(chromeWindows,webApp)==2,"Exact caption lost to a suffixed title");
+    chromeWindows[2].box={0,0,1000,800};
+    require(accessibleWindowIndex(chromeWindows,webApp)==1,"Exact caption bypassed geometry validation");
     require(accessibleWindowOffset({0,0,1370,890},csd)==QPointF(229,69),"CSD buffer origin mismatch");
     require(QRectF(45,45,1280,800).translated(accessibleWindowOffset({0,0,1370,890},csd))==rectFromJson(csd["clientBox"]),"CSD content offset incorrect");
     require(accessibleWindowOffset({0,0,1280,800},csd)==QPointF(274,114),"Client-sized root mapping changed");

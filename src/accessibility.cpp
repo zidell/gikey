@@ -177,8 +177,11 @@ struct Accessibility::Private {
         if(preparedRoot&&!window["menu"].toBool()&&!preparedWindow["menu"].toBool()
            &&!window["id"].toString().isEmpty()&&preparedWindow["id"]==window["id"]&&preparedWindow["pid"]==window["pid"]){
             try{atspi_accessible_clear_cache_single(preparedRoot.get());auto s=owned(atspi_accessible_get_state_set(preparedRoot.get()));
-                if(!state(s.get(),ATSPI_STATE_DEFUNCT)&&state(s.get(),ATSPI_STATE_SHOWING)&&!window["title"].toString().isEmpty()&&nodeName(preparedRoot.get())==window["title"].toString()){
-                    auto c=owned(atspi_accessible_get_component_iface(preparedRoot.get()));if(c){offset=accessibleWindowOffset(nodeBounds(c.get()),window);root=preparedRoot;preparedWindow=window;return;}
+                if(!state(s.get(),ATSPI_STATE_DEFUNCT)&&state(s.get(),ATSPI_STATE_SHOWING)){
+                    const auto caption=window["title"].toString(),name=nodeName(preparedRoot.get());
+                    if(!caption.isEmpty()&&(name==caption||chromiumAppAccessibleTitle(name,window))){
+                        auto c=owned(atspi_accessible_get_component_iface(preparedRoot.get()));if(c){offset=accessibleWindowOffset(nodeBounds(c.get()),window);root=preparedRoot;preparedWindow=window;return;}
+                    }
                 }
             }catch(const std::exception &){check();}
         }
