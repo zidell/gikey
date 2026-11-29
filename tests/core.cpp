@@ -73,7 +73,7 @@ int main(int argc,char **argv){
         check(clipToViewport(QRectF(10,20,100,30),QRectF()).isEmpty(),"empty ancestor expanded");
         puts("PASS: partial/offscreen/nested/empty viewport clipping");
         QTemporaryDir dir;auto path=dir.path()+"/config.toml";auto write=[&](QByteArray s){QFile f(path);check(f.open(QIODevice::WriteOnly|QIODevice::Truncate),"test file failed");f.write(s);f.close();};
-        write("");auto defaults=Config::load(path);check(defaults.webAuto&&defaults.tapMs==400&&defaults.steps==10&&defaults.fontSize==10&&defaults.paddingX==4&&defaults.paddingY==4,"Current preferences not used for missing config values");
+        write("");auto defaults=Config::load(path);check(defaults.webAuto&&defaults.tapMs==400&&defaults.steps==5&&defaults.fontSize==10&&defaults.paddingX==4&&defaults.paddingY==4&&defaults.alphabet=="asdfqwerzxcv","Current preferences not used for missing config values");
         write("trigger='ctrl_shift'\n");auto chordConfig=Config::load(path);check(chordConfig.trigger=="ctrl_shift","Shared chord trigger rejected");
         saveConfig(path,chordConfig);check(Config::load(path).trigger=="ctrl_shift","Chord trigger save/load changed mode");
         write("trigger='ctrl_capslock'\n");auto capsConfig=Config::load(path);check(capsConfig.trigger=="ctrl_capslock","Caps+Ctrl trigger rejected");saveConfig(path,capsConfig);check(Config::load(path).trigger=="ctrl_capslock","Caps+Ctrl choice did not persist");

@@ -1,4 +1,4 @@
-alphabet = 'asdfgqwertzxcvb'
+alphabet = 'asdfqwerzxcv'
 ctrl_side = 'either'
 trigger = 'double_ctrl'
 
@@ -22,7 +22,7 @@ trigger = 'double_ctrl'
 
 [scroll]
 down = 'f'
-steps = 7
+steps = 5
 up = 'd'
 
 [timing]

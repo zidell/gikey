@@ -12,8 +12,8 @@ struct Config {
     QString webUp="d",webDown="f",webClose="x",webBack="q",webPrevTab="w",webNextTab="e",webReopen="t",webReload="r";
     QString trigger="double_ctrl",triggerLabel="Ctrl";
     QString triggerText() const {return trigger=="ctrl_shift"?QString("Ctrl+Shift 눌렀다 떼기"):trigger=="ctrl_capslock"?QString("Caps Lock+Ctrl 눌렀다 떼기"):triggerLabel+" 두 번 탭";}
-    QString alphabet="asdfgqwertzxcvb", side="either", up="d", down="f";
-    int tapMs=400,holdMs=220,timeoutMs=4500,steps=10,fontSize=10,paddingX=4,paddingY=4,borderWidth=2;
+    QString alphabet="asdfqwerzxcv", side="either", up="d", down="f";
+    int tapMs=400,holdMs=220,timeoutMs=4500,steps=5,fontSize=10,paddingX=4,paddingY=4,borderWidth=2;
     double matchedOpacity=.3;
     QColor clickColor="#ffdf64",scrollColor="#69c9ff";
     static Config load(const QString &path);

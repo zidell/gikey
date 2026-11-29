@@ -126,7 +126,7 @@ macOS에서 손쉬운 사용·입력 모니터링이 필요하면 첫 실행에 
 
 ```toml
 trigger = "double_ctrl"
-alphabet = "asdfgqwertzxcvb"
+alphabet = "asdfqwerzxcv"
 ctrl_side = "either" # left / right / either; macOS에서는 Cmd 쪽 선택
 
 [timing]
@@ -137,7 +137,7 @@ recognition_timeout_ms = 4500
 [scroll]
 up = "d"
 down = "f"
-steps = 10
+steps = 5
 
 [appearance]
 font_size = 10
