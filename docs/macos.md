@@ -20,10 +20,10 @@ ad-hoc 서명에서 Developer ID로 처음 전환할 때는 시스템 설정의 
 메뉴바의 **권한 확인…** 또는 첫 실행 안내에서 다음 버튼을 사용합니다.
 
 - **손쉬운 사용 설정 열기**: macOS의 권한 요청과 해당 개인정보 보호 설정 화면을 엽니다.
-- **입력 모니터링 설정 열기**: 입력 모니터링 권한 요청과 해당 설정 화면을 엽니다.
+- **입력 모니터링 설정 열기**: macOS의 IOHID 입력 모니터링 권한 요청을 보낸 뒤 해당 설정 화면을 엽니다.
 - 사용자가 시스템 설정에서 Gikey를 허용한 뒤 **다시 확인**을 누릅니다. OS가 재실행을 요구하면 앱을 종료 후 다시 실행하세요.
 
-앱의 **권한 확인…**은 API 접근 가능 여부를 표시하며, 시스템 설정 목록에 등록됐다는 뜻은 아닙니다. 입력 모니터링 목록에 Gikey가 없으면 `+`로 현재 실행 중인 앱 번들을 선택해 추가하고 스위치를 켭니다. 개발 실행본은 `~/Library/Caches/gikey/local-run/gikey.app`입니다. macOS가 Touch ID나 암호를 요구하면 사용자가 직접 인증합니다.
+앱의 **권한 확인…**은 API 접근 가능 여부를 표시합니다. **입력 모니터링 설정 열기**를 누르면 Gikey가 공개 `IOHIDRequestAccess` API로 자신을 등록하므로 앱 번들을 직접 찾아 `+`로 추가할 필요가 없습니다. macOS가 Touch ID나 암호를 요구하면 사용자가 직접 인증합니다.
 
 시스템 설정에 표시되는 앱 로고는 번들의 `Contents/Resources/gikey.icns`와 `CFBundleIconFile`로 지정합니다. 기존 노란 G 모양을 사용하며, 원본 렌더러는 `scripts/macos-icon.swift`입니다. 갱신은 `swift scripts/macos-icon.swift /tmp/gikey.iconset && iconutil -c icns /tmp/gikey.iconset -o platform/macos/gikey.icns`로 합니다. 메뉴 막대는 별도 18pt·2배 해상도 아이콘을 사용합니다.
 

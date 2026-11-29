@@ -2,6 +2,7 @@
 #import <Cocoa/Cocoa.h>
 #import <ApplicationServices/ApplicationServices.h>
 #include <IOKit/hidsystem/IOLLEvent.h>
+#include <IOKit/hidsystem/IOHIDLib.h>
 #include <IOKit/hid/IOHIDManager.h>
 #include <IOKit/hid/IOHIDKeys.h>
 #include <IOKit/hid/IOHIDUsageTables.h>
@@ -21,6 +22,16 @@
 #include <dlfcn.h>
 namespace {
 constexpr int64_t marker=macSyntheticEventMarker;
+bool inputMonitoringGranted(){
+    return IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)==kIOHIDAccessTypeGranted||CGPreflightListenEventAccess();
+}
+void requestInputMonitoring(){
+    auto before=IOHIDCheckAccess(kIOHIDRequestTypeListenEvent);
+    bool hidGranted=before==kIOHIDAccessTypeGranted||IOHIDRequestAccess(kIOHIDRequestTypeListenEvent);
+    bool cgGranted=CGPreflightListenEventAccess()||CGRequestListenEventAccess();
+    auto after=IOHIDCheckAccess(kIOHIDRequestTypeListenEvent);
+    logEvent("permissions.input.request",{{"hid_before",int(before)},{"hid_after",int(after)},{"hid_granted",hidGranted},{"cg_granted",cgGranted}});
+}
 QString physicalLetter(CGKeyCode code){
     switch(code){
 #define K(key,text) case key:return QStringLiteral(text);
@@ -59,7 +70,7 @@ class MacPlatform:public NativePlatform {
         self->nativeActivity(NativeActivity::InputDeviceRemoved);
     }
     void startCapsObserver(){
-        require(CGPreflightListenEventAccess(),"Caps Lock+Ctrl을 사용하려면 입력 모니터링 권한을 허용한 뒤 다시 실행하세요");
+        require(inputMonitoringGranted(),"Caps Lock+Ctrl을 사용하려면 입력 모니터링 권한을 허용한 뒤 다시 실행하세요");
         capsManager=IOHIDManagerCreate(kCFAllocatorDefault,kIOHIDOptionsTypeNone);require(capsManager,"Caps Lock 입력 관찰자를 만들지 못했습니다");
         IOHIDManagerSetDeviceMatching(capsManager,(__bridge CFDictionaryRef)@{@kIOHIDDeviceUsagePageKey:@(kHIDPage_GenericDesktop),@kIOHIDDeviceUsageKey:@(kHIDUsage_GD_Keyboard)});
         IOHIDManagerSetInputValueMatching(capsManager,(__bridge CFDictionaryRef)@{@kIOHIDElementUsagePageKey:@(kHIDPage_KeyboardOrKeypad),@kIOHIDElementUsageKey:@(kHIDUsage_KeyboardCapsLock)});
@@ -184,7 +195,7 @@ public:
     void start() override {
         const void *keys[]={kAXTrustedCheckOptionPrompt};const void *values[]={kCFBooleanTrue};CFRef<CFDictionaryRef> options(CFDictionaryCreate(nullptr,keys,values,1,&kCFTypeDictionaryKeyCallBacks,&kCFTypeDictionaryValueCallBacks));
         require(AXIsProcessTrustedWithOptions(options.get()),"시스템 설정 → 개인정보 보호 및 보안 → 손쉬운 사용에서 Gikey을 허용한 뒤 다시 실행하세요");
-        if(!CGPreflightListenEventAccess())CGRequestListenEventAccess();
+        if(!inputMonitoringGranted())requestInputMonitoring();
         CGEventMask mask=CGEventMaskBit(kCGEventKeyDown)|CGEventMaskBit(kCGEventKeyUp)|CGEventMaskBit(kCGEventFlagsChanged)|CGEventMaskBit(kCGEventMouseMoved)|CGEventMaskBit(kCGEventLeftMouseDown)|CGEventMaskBit(kCGEventRightMouseDown)|CGEventMaskBit(kCGEventOtherMouseDown)|CGEventMaskBit(kCGEventLeftMouseDragged)|CGEventMaskBit(kCGEventRightMouseDragged)|CGEventMaskBit(kCGEventScrollWheel);
         tap=CGEventTapCreate(kCGSessionEventTap,kCGHeadInsertEventTap,kCGEventTapOptionDefault,mask,callback,this);
         require(tap,"macOS 이벤트 탭을 만들지 못했습니다. 손쉬운 사용·입력 모니터링 권한을 확인하세요");
@@ -333,7 +344,7 @@ public:
 }
 void prepareNativeApplication(){}
 std::unique_ptr<NativePlatform> makeNativePlatform(){return std::make_unique<MacPlatform>();}
-QJsonObject nativeDiagnostics(){return {{"accessibility","macOS AXUIElement"},{"trigger","double_cmd"},{"accessibilityTrusted",bool(AXIsProcessTrusted())},{"inputMonitoringGranted",bool(CGPreflightListenEventAccess())},{"terminalScreenCaptureGranted",bool(CGPreflightScreenCaptureAccess())},{"permissionRequired",!AXIsProcessTrusted()||!CGPreflightListenEventAccess()}};}
+QJsonObject nativeDiagnostics(){bool input=inputMonitoringGranted();return {{"accessibility","macOS AXUIElement"},{"trigger","double_cmd"},{"accessibilityTrusted",bool(AXIsProcessTrusted())},{"inputMonitoringGranted",input},{"terminalScreenCaptureGranted",bool(CGPreflightScreenCaptureAccess())},{"permissionRequired",!AXIsProcessTrusted()||!input}};}
 
 void openNativePermissionSettings(const QString &kind){
     @autoreleasepool {
@@ -343,7 +354,7 @@ void openNativePermissionSettings(const QString &kind){
             url=@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
         }else if(kind=="screen"){
             CGRequestScreenCaptureAccess();url=@"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
-        }else{CGRequestListenEventAccess();url=@"x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent";}
+        }else{requestInputMonitoring();url=@"x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent";}
         if(![NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:url]])[NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security"]];
     }
 }
