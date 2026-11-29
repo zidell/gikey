@@ -4,6 +4,7 @@
 #include <QDesktopServices>
 #include <QUrl>
 #include "settings.h"
+#include "platform/native.h"
 #include <QMessageBox>
 #include <QApplication>
 #include <QJsonArray>
