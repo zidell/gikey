@@ -75,7 +75,6 @@ bool showPermissionGuide(QWidget *parent){
     auto update=[&]{auto info=nativeDiagnostics();
 #ifdef Q_OS_MACOS
         bool accessibility=info["accessibilityTrusted"].toBool(),input=info["inputMonitoringGranted"].toBool();
-        inputButton->setVisible(accessibility&&!input);
         QString inputStatus=input?(accessibility?"사용 가능 (손쉬운 사용 권한 포함)":"허용됨"):(accessibility?"추가 승인 필요":"손쉬운 사용 승인 후 확인");
         status->setText(QString("손쉬운 사용: %1\n입력 접근: %2\n화면 기록 (Zellij 패널, 선택): %3\n승인 후에도 반영되지 않으면 Gikey를 다시 실행하세요.").arg(accessibility?"허용됨":"승인 필요",inputStatus,info["terminalScreenCaptureGranted"].toBool()?"허용됨":"허용되지 않음"));
 #else

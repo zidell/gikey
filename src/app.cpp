@@ -64,7 +64,14 @@ App::App(const Config &config,const QString &file):cfg(config),configPath(file){
         }
     });
     std::signal(SIGINT,stopSignal);std::signal(SIGTERM,stopSignal);report("시작하는 중…");
-    QTimer::singleShot(0,this,[this]{if(!permissionsReady()){report("권한 승인 필요 · 트레이의 권한 확인 메뉴");if(!showPermissionGuide()){permissionRetry.start();return;}}initializeBackend();});
+    QTimer::singleShot(0,this,[this]{
+#ifdef Q_OS_MACOS
+        // Register Input Monitoring before Accessibility can satisfy the same
+        // event-listening capability without creating a visible TCC row.
+        requestNativePermission("input");
+#endif
+        if(!permissionsReady()){report("권한 승인 필요 · 트레이의 권한 확인 메뉴");if(!showPermissionGuide()){permissionRetry.start();return;}}initializeBackend();
+    });
 }
 App::~App(){
     logEvent("app.stopping");closing=true;heartbeat.stop();timeout.stop();permissionRetry.stop();disconnect(backend.get(),nullptr,this,nullptr);

@@ -4,7 +4,7 @@
 
 - macOS 27.0.1의 실제 첫 실행 상태에서 기존 `CGRequestListenEventAccess` 호출은 TCC 로그에 입력 모니터링 요청을 만들지 않았고, 시스템 설정 목록에도 Gikey를 등록하지 못했다.
 - Apple이 IOHID 입력 접근의 공개 요청 API로 문서화한 `IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)`를 권한 버튼 경로에 추가했다. 상태 판정은 `IOHIDCheckAccess`와 Core Graphics preflight를 함께 사용하며, 요청 전후 결과를 `permissions.input.request` 로그로 기록한다.
-- Core Graphics preflight는 손쉬운 사용 권한만으로도 참이 될 수 있으므로 입력 접근 판정은 `IOHIDCheckAccess`로 분리했다. 맥미니의 GUI 실행본은 입력 모니터링 목록에 별도 항목이 없어도 손쉬운 사용 승인으로 IOHID 접근과 TCC `ListenEvent` preflight가 허용되고 백엔드가 준비됨을 확인했다. 손쉬운 사용 승인 뒤에도 IOHID 접근이 거부된 환경에서만 직접 요청 버튼을 표시한다.
+- Core Graphics preflight는 손쉬운 사용 권한만으로도 참이 될 수 있으므로 입력 접근 판정은 `IOHIDCheckAccess`로 분리했다. 맥미니에서는 손쉬운 사용 승인이 입력 접근까지 충족하면서 별도 입력 모니터링 항목이 생기지 않는 상태를 확인했다. 새 설치에서는 이 우회가 생기기 전에 IOHID 요청을 먼저 보내도록 앱 초기화 순서를 고정하고 직접 요청 버튼을 항상 표시한다.
 - 사용자가 앱 번들을 `+`로 직접 고르는 우회 절차는 문서에서 제거했다.
 
 ## 2026-10-30 · Windows 로컬 구현과 기본 앱 검증
