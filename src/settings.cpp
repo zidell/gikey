@@ -58,11 +58,10 @@ bool showPermissionGuide(QWidget *parent){
     QDialog dialog(parent);dialog.setWindowTitle("Gikey 권한 확인");dialog.resize(450,260);auto layout=new QVBoxLayout(&dialog);auto status=new QLabel;status->setWordWrap(true);layout->addWidget(status);
 #ifdef Q_OS_MACOS
     layout->addWidget(new QLabel("입력 감지·차단과 클릭을 위해 아래 권한이 필요합니다."));
-    for(auto item:{qMakePair(QString("손쉬운 사용 설정 열기"),QString("accessibility")),qMakePair(QString("입력 모니터링 설정 열기"),QString("input"))}){auto button=new QPushButton(item.first);layout->addWidget(button);QObject::connect(button,&QPushButton::clicked,&dialog,[key=item.second]{openNativePermissionSettings(key);});}
+    auto accessibilityButton=new QPushButton("손쉬운 사용 설정 열기");layout->addWidget(accessibilityButton);QObject::connect(accessibilityButton,&QPushButton::clicked,&dialog,[]{openNativePermissionSettings("accessibility");});
+    auto inputButton=new QPushButton("입력 모니터링 설정 열기");layout->addWidget(inputButton);QObject::connect(inputButton,&QPushButton::clicked,&dialog,[]{openNativePermissionSettings("input");});
     auto screen=new QPushButton("화면 기록 설정 열기 (선택: Zellij 패널 인식)");layout->addWidget(screen);
     QObject::connect(screen,&QPushButton::clicked,&dialog,[]{openNativePermissionSettings("screen");});
-    auto initial=nativeDiagnostics();
-    if(!initial["inputMonitoringGranted"].toBool())QTimer::singleShot(0,&dialog,[]{requestNativePermission("input");});
 #else
     auto note=new QLabel(
 #ifdef Q_OS_WIN
@@ -75,7 +74,10 @@ bool showPermissionGuide(QWidget *parent){
     auto buttons=new QDialogButtonBox;auto refresh=buttons->addButton("다시 확인",QDialogButtonBox::ActionRole);auto close=buttons->addButton("닫기",QDialogButtonBox::RejectRole);layout->addWidget(buttons);
     auto update=[&]{auto info=nativeDiagnostics();
 #ifdef Q_OS_MACOS
-        status->setText(QString("손쉬운 사용: %1\n입력 모니터링: %2\n화면 기록 (Zellij 패널, 선택): %3\n승인 후에도 반영되지 않으면 Gikey를 다시 실행하세요.").arg(info["accessibilityTrusted"].toBool()?"허용됨":"승인 필요",info["inputMonitoringGranted"].toBool()?"허용됨":"승인 필요",info["terminalScreenCaptureGranted"].toBool()?"허용됨":"허용되지 않음"));
+        bool accessibility=info["accessibilityTrusted"].toBool(),input=info["inputMonitoringGranted"].toBool();
+        inputButton->setVisible(accessibility&&!input);
+        QString inputStatus=input?(accessibility?"사용 가능 (손쉬운 사용 권한 포함)":"허용됨"):(accessibility?"추가 승인 필요":"손쉬운 사용 승인 후 확인");
+        status->setText(QString("손쉬운 사용: %1\n입력 접근: %2\n화면 기록 (Zellij 패널, 선택): %3\n승인 후에도 반영되지 않으면 Gikey를 다시 실행하세요.").arg(accessibility?"허용됨":"승인 필요",inputStatus,info["terminalScreenCaptureGranted"].toBool()?"허용됨":"허용되지 않음"));
 #else
         status->setText("인식 방식: "+info["accessibility"].toString());
 #endif
