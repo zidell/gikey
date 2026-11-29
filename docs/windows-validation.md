@@ -81,3 +81,11 @@ $env:GIKEY_WORKER_STRESS_ITERATIONS = '10000'
 .\build\Release\gikey-app-worker-tests.exe
 Remove-Item Env:GIKEY_WORKER_STRESS_ITERATIONS, Env:QT_QPA_PLATFORM
 ```
+
+## 2026-11-29 AutoHotkey 리매핑 뒤 Ctrl 트리거 복구
+
+실행 로그에서 물리 Ctrl 두 번은 400ms 탭 제한과 220ms 누름 제한 안에 들어왔지만 `other_held=true`로 거부됐다. 차단 키는 Caps Lock(`VK 20`), 한/영(`VK 21`), 한자(`VK 25`)였고, `GetAsyncKeyState`에서는 이미 해제됐는데 훅의 `pressed` 집합에만 남아 있었다. 물리 keydown 뒤 AutoHotkey가 합성 keyup을 내보내는 리매핑에서 Gikey가 합성 입력을 조기에 반환해 내부 눌림 상태를 해제하지 않은 것이 원인이었다.
+
+합성 keydown은 기존처럼 트리거 상태에 반영하지 않고, 합성 keyup은 같은 VK의 추적 상태를 해제하도록 Windows 훅 순서를 바꿨다. 실제 물리 키가 계속 눌린 경우에는 `GetAsyncKeyState`가 별도로 차단하므로 Ctrl 조합 보존 정책은 유지된다. 일반 물리 down/up, 합성 down, 물리 down 뒤 합성 up, 물리 hold 중 합성 down을 자동 검사에 추가했다.
+
+Windows Release 빌드와 자동 테스트 19개를 통과했다. 변경은 Windows 네이티브 키 훅에 한정되며 macOS/Linux 입력 경로는 바뀌지 않는다.

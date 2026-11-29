@@ -8,6 +8,10 @@
 int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     require(!windowsAsyncHeldKey(0x15)&&!windowsAsyncHeldKey(0x16)&&!windowsAsyncHeldKey(0x1a),"IME mode state blocked modifier trigger");
     require(windowsAsyncHeldKey(0xa0)&&windowsAsyncHeldKey(0x41)&&windowsAsyncHeldKey(0x19),"Real held keys were excluded");
+    require(windowsKeyTrackedAfterEvent(false,true,false,false),"Physical keydown was not tracked");
+    require(!windowsKeyTrackedAfterEvent(true,false,true,true),"Injected keyup left a remapped key stuck");
+    require(!windowsKeyTrackedAfterEvent(false,true,false,true),"Injected keydown armed tracked state");
+    require(windowsKeyTrackedAfterEvent(true,true,false,true),"Injected keydown cleared an existing physical hold");
     require(windowsWheelDelta(120,false)==-120&&windowsWheelDelta(-120,false)==120,"Standard wheel direction changed");
     require(windowsWheelDelta(120,true)==120&&windowsWheelDelta(-120,true)==-120,"Natural scrolling inverted D/F intent");
     Config cfg;InputSession session(cfg);QVector<QPair<QString,QString>> events;

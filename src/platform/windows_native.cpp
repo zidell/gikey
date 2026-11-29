@@ -73,15 +73,19 @@ class WindowsPlatform:public NativePlatform {
     static LRESULT CALLBACK keyboardProc(int code,WPARAM message,LPARAM data){
         if(code<0||!active)return CallNextHookEx(nullptr,code,message,data);
         auto e=reinterpret_cast<KBDLLHOOKSTRUCT*>(data);
-        if(e->dwExtraInfo==marker)return CallNextHookEx(nullptr,code,message,data);
-        if((e->flags&LLKHF_INJECTED)&&(!active->testMarker||e->dwExtraInfo!=active->testMarker)){NativeActivity a;a.cause=NativeActivity::InjectedKey;a.nativeType=unsigned(message);a.injected=true;active->activity(a);return CallNextHookEx(nullptr,code,message,data);}
         NativeKey k;DWORD vk=e->vkCode;bool extended=(e->flags&LLKHF_EXTENDED)!=0;
         const DWORD scan=e->scanCode?e->scanCode:MapVirtualKeyW(vk,MAPVK_VK_TO_VSC);
         if(vk==VK_CONTROL)vk=extended?VK_RCONTROL:VK_LCONTROL;
         if(vk==VK_SHIFT)vk=scan==54?VK_RSHIFT:VK_LSHIFT;
         k.code=vk==VK_LCONTROL?29:vk==VK_RCONTROL?97:scan+(extended?256:0);
         k.down=message==WM_KEYDOWN||message==WM_SYSKEYDOWN;k.up=message==WM_KEYUP||message==WM_SYSKEYUP;
-        k.repeat=k.down&&active->pressed.contains(vk);if(k.down)active->pressed.insert(vk);if(k.up)active->pressed.remove(vk);
+        const bool own=e->dwExtraInfo==marker;
+        const bool ignored=own||((e->flags&LLKHF_INJECTED)&&(!active->testMarker||e->dwExtraInfo!=active->testMarker));
+        const bool tracked=active->pressed.contains(vk);
+        if(windowsKeyTrackedAfterEvent(tracked,k.down,k.up,ignored))active->pressed.insert(vk);else active->pressed.remove(vk);
+        if(own)return CallNextHookEx(nullptr,code,message,data);
+        if(ignored){NativeActivity a;a.cause=NativeActivity::InjectedKey;a.nativeType=unsigned(message);a.injected=true;active->activity(a);return CallNextHookEx(nullptr,code,message,data);}
+        k.repeat=k.down&&tracked;
         k.capsLock=vk==VK_CAPITAL;
         k.controlSide=vk==VK_LCONTROL?1:vk==VK_RCONTROL?2:0;
         k.shift=scan==42||scan==54;
