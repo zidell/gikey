@@ -62,7 +62,7 @@ bool showPermissionGuide(QWidget *parent){
     auto screen=new QPushButton("화면 기록 설정 열기 (선택: Zellij 패널 인식)");layout->addWidget(screen);
     QObject::connect(screen,&QPushButton::clicked,&dialog,[]{openNativePermissionSettings("screen");});
     auto initial=nativeDiagnostics();
-    if(!initial["inputMonitoringGranted"].toBool()&&initial["inputMonitoringUndetermined"].toBool())QTimer::singleShot(0,&dialog,[]{openNativePermissionSettings("input");});
+    if(!initial["inputMonitoringGranted"].toBool())QTimer::singleShot(0,&dialog,[]{requestNativePermission("input");});
 #else
     auto note=new QLabel(
 #ifdef Q_OS_WIN

@@ -23,7 +23,7 @@
 namespace {
 constexpr int64_t marker=macSyntheticEventMarker;
 bool inputMonitoringGranted(){
-    return IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)==kIOHIDAccessTypeGranted||CGPreflightListenEventAccess();
+    return IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)==kIOHIDAccessTypeGranted;
 }
 void requestInputMonitoring(){
     auto before=IOHIDCheckAccess(kIOHIDRequestTypeListenEvent);
@@ -344,17 +344,24 @@ public:
 }
 void prepareNativeApplication(){}
 std::unique_ptr<NativePlatform> makeNativePlatform(){return std::make_unique<MacPlatform>();}
-QJsonObject nativeDiagnostics(){auto hid=IOHIDCheckAccess(kIOHIDRequestTypeListenEvent);bool input=hid==kIOHIDAccessTypeGranted||CGPreflightListenEventAccess();return {{"accessibility","macOS AXUIElement"},{"trigger","double_cmd"},{"accessibilityTrusted",bool(AXIsProcessTrusted())},{"inputMonitoringGranted",input},{"inputMonitoringUndetermined",hid==kIOHIDAccessTypeUnknown},{"terminalScreenCaptureGranted",bool(CGPreflightScreenCaptureAccess())},{"permissionRequired",!AXIsProcessTrusted()||!input}};}
+QJsonObject nativeDiagnostics(){auto hid=IOHIDCheckAccess(kIOHIDRequestTypeListenEvent);bool input=hid==kIOHIDAccessTypeGranted;return {{"accessibility","macOS AXUIElement"},{"trigger","double_cmd"},{"accessibilityTrusted",bool(AXIsProcessTrusted())},{"inputMonitoringGranted",input},{"inputMonitoringStatus",int(hid)},{"terminalScreenCaptureGranted",bool(CGPreflightScreenCaptureAccess())},{"permissionRequired",!AXIsProcessTrusted()||!input}};}
+
+void requestNativePermission(const QString &kind){
+    if(kind=="accessibility"){
+        const void *keys[]={kAXTrustedCheckOptionPrompt};const void *values[]={kCFBooleanTrue};CFRef<CFDictionaryRef> options(CFDictionaryCreate(nullptr,keys,values,1,&kCFTypeDictionaryKeyCallBacks,&kCFTypeDictionaryValueCallBacks));AXIsProcessTrustedWithOptions(options.get());
+    }else if(kind=="screen")CGRequestScreenCaptureAccess();
+    else requestInputMonitoring();
+}
 
 void openNativePermissionSettings(const QString &kind){
     @autoreleasepool {
         NSString *url;
         if(kind=="accessibility"){
-            const void *keys[]={kAXTrustedCheckOptionPrompt};const void *values[]={kCFBooleanTrue};CFRef<CFDictionaryRef> options(CFDictionaryCreate(nullptr,keys,values,1,&kCFTypeDictionaryKeyCallBacks,&kCFTypeDictionaryValueCallBacks));AXIsProcessTrustedWithOptions(options.get());
             url=@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
         }else if(kind=="screen"){
-            CGRequestScreenCaptureAccess();url=@"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
-        }else{requestInputMonitoring();url=@"x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent";}
+            url=@"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
+        }else url=@"x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent";
+        requestNativePermission(kind);
         if(![NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:url]])[NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security"]];
     }
 }

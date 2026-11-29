@@ -49,6 +49,9 @@ std::unique_ptr<NativePlatform> makeNativePlatform();
 void prepareNativeApplication();
 void configureNativeOverlay(QWidget *widget);
 QJsonObject nativeDiagnostics();
+#ifdef Q_OS_MACOS
+void requestNativePermission(const QString &kind);
+#endif
 void openNativePermissionSettings(const QString &kind);
 // Window identity deliberately excludes title and display metadata.
 inline bool sameWindow(const QJsonObject &a,const QJsonObject &b){
