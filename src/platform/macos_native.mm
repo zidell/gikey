@@ -344,7 +344,7 @@ public:
 }
 void prepareNativeApplication(){}
 std::unique_ptr<NativePlatform> makeNativePlatform(){return std::make_unique<MacPlatform>();}
-QJsonObject nativeDiagnostics(){bool input=inputMonitoringGranted();return {{"accessibility","macOS AXUIElement"},{"trigger","double_cmd"},{"accessibilityTrusted",bool(AXIsProcessTrusted())},{"inputMonitoringGranted",input},{"terminalScreenCaptureGranted",bool(CGPreflightScreenCaptureAccess())},{"permissionRequired",!AXIsProcessTrusted()||!input}};}
+QJsonObject nativeDiagnostics(){auto hid=IOHIDCheckAccess(kIOHIDRequestTypeListenEvent);bool input=hid==kIOHIDAccessTypeGranted||CGPreflightListenEventAccess();return {{"accessibility","macOS AXUIElement"},{"trigger","double_cmd"},{"accessibilityTrusted",bool(AXIsProcessTrusted())},{"inputMonitoringGranted",input},{"inputMonitoringUndetermined",hid==kIOHIDAccessTypeUnknown},{"terminalScreenCaptureGranted",bool(CGPreflightScreenCaptureAccess())},{"permissionRequired",!AXIsProcessTrusted()||!input}};}
 
 void openNativePermissionSettings(const QString &kind){
     @autoreleasepool {
