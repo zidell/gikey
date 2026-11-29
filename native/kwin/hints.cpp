@@ -71,14 +71,14 @@ class GikeyInputAdapter : public QObject, public InputEventFilter {
         []{if(!Cursors::self())return false;Cursors::self()->hideCursor();return true;},
         []{if(Cursors::self())Cursors::self()->showCursor();}};
 
-    bool injecting=false, enabled=false;
+    bool injecting=false, enabled=false, remoteInputCapture=false;
     int mode=0;
     QString expected;
     QSet<uint> swallowed;
     QJsonArray events;
     static std::chrono::microseconds now(){return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch());}
     bool locked() const {return waylandServer() && waylandServer()->isScreenLocked();}
-    bool live() const {return enabled && lease.isValid() && lease.elapsed()<2000 && !locked();}
+    bool live() const {return enabled && lease.isValid() && lease.elapsed()<2000 && !locked() && !remoteInputCapture;}
     void diagnostic(QString name,QJsonObject fields={}){Q_EMIT Diagnostic(name,QString::fromUtf8(QJsonDocument(fields).toJson(QJsonDocument::Compact)));}
     void event(QString type, QString key=""){if(events.size()<128){events.append(QJsonObject{{"type",type},{"key",key}});Q_EMIT Event(type,key);}else cancel();}
     Window *currentWindow() const {
@@ -192,6 +192,10 @@ class GikeyInputAdapter : public QObject, public InputEventFilter {
 public:
     GikeyInputAdapter():InputEventFilter(InputFilterOrder::VirtualTerminal){
         clock.start();input()->installInputEventFilter(this);
+        auto bus=QDBusConnection::sessionBus();
+        bus.connect("org.kde.KWin",QString(),"org.kde.KWin.EIS.InputCapture","activated",this,SLOT(RemoteInputCaptureActivated(uint,uint,QPointF)));
+        bus.connect("org.kde.KWin",QString(),"org.kde.KWin.EIS.InputCapture","deactivated",this,SLOT(RemoteInputCaptureDeactivated(uint)));
+        bus.connect("org.kde.KWin",QString(),"org.kde.KWin.EIS.InputCapture","disabled",this,SLOT(RemoteInputCaptureDisabled()));
         web.window=[this]{auto w=window();w["locked"]=locked();return w;};
         web.emitKey=[this](QString key){event("web-key",key);};
         web.shortcut=[this](const WebShortcut &chord,const QJsonObject &target){
@@ -217,6 +221,9 @@ public:
     ~GikeyInputAdapter() override {web.cancel();restorePointer();pointerVisibility.reveal();QDBusConnection::sessionBus().unregisterObject("/Gikey");}
     bool keyboardKey(KeyboardKeyEvent *e) override {
         if(injecting)return false;
+        // KWin still offers locally captured Deskflow keys to later filters.
+        // They belong to the remote seat, so never interpret or consume them.
+        if(remoteInputCapture)return false;
         const uint scan=e->nativeScanCode;
         bool down=e->state==KeyboardKeyState::Pressed, up=e->state==KeyboardKeyState::Released;
         // Pressed is a new physical press; KWin reports auto-repeat separately.
@@ -308,6 +315,19 @@ Q_SIGNALS:
     void Event(QString type,QString key);
     void Diagnostic(QString event,QString fields);
 public Q_SLOTS:
+    void RemoteInputCaptureActivated(uint,uint barrier,const QPointF &){
+        remoteInputCapture=true;
+        cancel("remote-input-capture");
+        diagnostic("input.remote_capture",{{"active",true},{"barrier",int(barrier)}});
+    }
+    void RemoteInputCaptureDeactivated(uint){
+        remoteInputCapture=false;
+        diagnostic("input.remote_capture",{{"active",false}});
+    }
+    void RemoteInputCaptureDisabled(){
+        remoteInputCapture=false;
+        diagnostic("input.remote_capture",{{"active",false},{"disabled",true}});
+    }
     bool IsLive(){return live();}
     void Heartbeat(){lease.restart();events=QJsonArray{};}
     bool Configure(int tapMs,int holdMs,QString ctrlSide,QString upKey,QString downKey,QString webBindings){

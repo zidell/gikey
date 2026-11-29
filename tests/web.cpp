@@ -62,6 +62,17 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
         require(accessibilityChildBudget(accessibilityMaxDepth,3,pruned)==0&&pruned==1,"Over-deep subtree not pruned");
         require(accessibilityChildBudget(accessibilityMaxDepth,0,pruned)==0&&pruned==1,"Leaf counted as pruned");
         require(accessibilityChildBudget(2,4000,pruned)==accessibilityMaxChildren&&pruned==2,"Oversized child list not clamped");}
+    {
+        auto parent=[](int node){switch(node){case 4:return 3;case 3:return 2;case 2:return 1;default:return 0;}};
+        auto complete=accessibilityAncestorPath(4,valid,[](int node){return node==1;},parent,budget);
+        require(complete&&*complete==QVector<int>{4,3,2,1},"Reachable accessibility ancestry was not preserved");
+        auto joined=accessibilityAncestorPath(4,valid,[](int node){return node==2;},parent,budget);
+        require(joined&&*joined==QVector<int>{4,3,2},"Known reachable ancestry was not reused");
+        auto detached=accessibilityAncestorPath(4,valid,[](int node){return node==1;},[](int node){return node==4?3:0;},budget);
+        require(!detached,"Detached accessibility candidate was accepted");
+        int checks=0;auto cyclic=accessibilityAncestorPath(4,valid,[](int node){return node==1;},[](int node){return node==4?3:4;},[&]{++checks;});
+        require(!cyclic&&checks==accessibilityMaxDepth+1,"Cyclic accessibility ancestry escaped its bound");
+    }
     require(webHintHit(2,5,1,valid,equal,ancestor,budget)&&webHintHit(2,1,1,valid,equal,ancestor,budget),"Containing provider hit rejected");
     require(!webHintHit(2,4,1,valid,equal,ancestor,budget)&&!webHintHit(2,6,1,valid,equal,ancestor,budget)&&!webHintHit(2,0,1,valid,equal,ancestor,budget),"Sibling, unrelated or missing hit authorized a click");
     int checks=0;require(!webHintHit(2,4,1,valid,equal,[](int n){return n;},[&]{++checks;})&&checks<=2*accessibilityMaxDepth,"Cyclic provider ancestry did not terminate");

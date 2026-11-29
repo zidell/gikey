@@ -442,19 +442,23 @@ struct Accessibility::Private {
             else if(matches){
                 require(matches->len<1500,"접근성 후보 수 제한에 도달했습니다");
                 batchMetadata(matches,pageOnly);
-                QSet<QString> attached;const auto rootId=nodeId(root.get());
+                QSet<QString> attached;const auto rootId=nodeId(root.get());int unreachable=0;
                 for(guint i=0;i<matches->len;++i){check();auto raw=g_array_index(matches,AtspiAccessible*,i);if(!raw)continue;if(pageOnly&&inertImage(raw))continue;
                     auto role=cachedRole(raw);
                     if(isItemRole(role)||((window["app"].toString().contains("chrome",Qt::CaseInsensitive)||window["app"].toString().contains("chromium",Qt::CaseInsensitive))&&role.contains("header"))){
                         auto states=owned(atspi_accessible_get_state_set(raw));
                         if(!state(states.get(),ATSPI_STATE_SELECTABLE)&&!state(states.get(),ATSPI_STATE_EXPANDABLE)&&!state(states.get(),ATSPI_STATE_FOCUSABLE))continue;
                     }
-                    auto current=owned(static_cast<AtspiAccessible*>(g_object_ref(raw)));int depth=0;
-                    while(current&&nodeId(current.get())!=rootId){check();auto id=nodeId(current.get());if(attached.contains(id))break;
-                        auto parent=cachedParent(current.get());require(bool(parent),"접근성 후보의 창을 확인하지 못했습니다");
-                        branches[nodeId(parent.get())].append(current);attached.insert(id);current=parent;require(++depth<=accessibilityMaxDepth,"접근성 후보 부모 조회 제한");
+                    auto path=accessibilityAncestorPath(owned(static_cast<AtspiAccessible*>(g_object_ref(raw))),
+                        [](const auto &node){return bool(node);},
+                        [&](const auto &node){auto id=nodeId(node.get());return id==rootId||attached.contains(id);},
+                        [&](const auto &node){return cachedParent(node.get());},[this]{check();});
+                    if(!path){++unreachable;continue;}
+                    for(int j=0;j+1<path->size();++j){auto current=path->at(j),parent=path->at(j+1);auto id=nodeId(current.get());
+                        branches[nodeId(parent.get())].append(current);attached.insert(id);
                     }
                 }
+                if(unreachable)logEvent("atspi.unreachable_candidates",{{"skipped",unreachable}},"debug");
                 if(standardOnly){
                     // Only ancestors of actual controls need verification. Read
                     // those together rather than serializing each nesting level.

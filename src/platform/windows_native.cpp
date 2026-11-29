@@ -16,7 +16,7 @@
 #include <algorithm>
 #include <cmath>
 namespace {
-constexpr ULONG_PTR marker=0x47495649; // GIVI; only our injected events bypass cancellation.
+constexpr ULONG_PTR marker=0x47495649; // GIVI; only our own replay bypasses the hook.
 bool reverseWheel(){QSettings mouse("HKEY_CURRENT_USER\\Control Panel\\Mouse",QSettings::NativeFormat);return mouse.value("ReverseMouseWheelDirection",0).toInt()!=0;}
 QString physicalLetter(DWORD scan){
     switch(scan){
@@ -67,8 +67,6 @@ class WindowsPlatform:public NativePlatform {
     PointerVisibility pointerVisibility{hideSystemCursors,showSystemCursors};
     POINT pointerHome{};
     QSet<DWORD> pressed;
-    // Explicit local test opt-in. Ordinary injected input still cancels hints.
-    const ULONG_PTR testMarker=ULONG_PTR(qEnvironmentVariable("GIKEY_TEST_INPUT_MARKER").toULongLong(nullptr,16));
     static WindowsPlatform *active;
     static LRESULT CALLBACK keyboardProc(int code,WPARAM message,LPARAM data){
         if(code<0||!active)return CallNextHookEx(nullptr,code,message,data);
@@ -79,19 +77,19 @@ class WindowsPlatform:public NativePlatform {
         if(vk==VK_SHIFT)vk=scan==54?VK_RSHIFT:VK_LSHIFT;
         k.code=vk==VK_LCONTROL?29:vk==VK_RCONTROL?97:scan+(extended?256:0);
         k.down=message==WM_KEYDOWN||message==WM_SYSKEYDOWN;k.up=message==WM_KEYUP||message==WM_SYSKEYUP;
-        const bool own=e->dwExtraInfo==marker;
-        const bool ignored=own||((e->flags&LLKHF_INJECTED)&&(!active->testMarker||e->dwExtraInfo!=active->testMarker));
+        const bool own=!windowsShouldHandleKey((e->flags&LLKHF_INJECTED)!=0,e->dwExtraInfo,marker);
+        const bool ignored=own;
         const bool tracked=active->pressed.contains(vk);
         if(windowsKeyTrackedAfterEvent(tracked,k.down,k.up,ignored))active->pressed.insert(vk);else active->pressed.remove(vk);
         if(own)return CallNextHookEx(nullptr,code,message,data);
-        if(ignored){NativeActivity a;a.cause=NativeActivity::InjectedKey;a.nativeType=unsigned(message);a.injected=true;active->activity(a);return CallNextHookEx(nullptr,code,message,data);}
         k.repeat=k.down&&tracked;
         k.capsLock=vk==VK_CAPITAL;
         k.controlSide=vk==VK_LCONTROL?1:vk==VK_RCONTROL?2:0;
         k.shift=scan==42||scan==54;
         if(k.code==29||k.code==97||k.shift||k.capsLock){for(int i=1;i<256;++i)if(i!=VK_CONTROL&&(!k.shift||i!=VK_SHIFT)&&i!=int(vk)&&(active->pressed.contains(i)||(windowsAsyncHeldKey(i)&&(GetAsyncKeyState(i)&0x8000)))){k.otherHeld=true;break;}}
         k.escape=vk==VK_ESCAPE;k.backspace=vk==VK_BACK;k.letter=physicalLetter(scan);
-        k.modified=(GetAsyncKeyState(VK_CONTROL)|GetAsyncKeyState(VK_MENU)|GetAsyncKeyState(VK_SHIFT)|GetAsyncKeyState(VK_LWIN)|GetAsyncKeyState(VK_RWIN))&0x8000;
+        auto held=[&](DWORD key){return active->pressed.contains(key)||(GetAsyncKeyState(key)&0x8000);};
+        k.modified=held(VK_LCONTROL)||held(VK_RCONTROL)||held(VK_LMENU)||held(VK_RMENU)||held(VK_LSHIFT)||held(VK_RSHIFT)||held(VK_LWIN)||held(VK_RWIN);
         const auto original=*e;const bool release=k.up;
         k.retain=[original,release]{return [original,release]{
             auto i=keyInput(WORD(original.vkCode),release);

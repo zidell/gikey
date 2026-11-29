@@ -12,6 +12,10 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     require(!windowsKeyTrackedAfterEvent(true,false,true,true),"Injected keyup left a remapped key stuck");
     require(!windowsKeyTrackedAfterEvent(false,true,false,true),"Injected keydown armed tracked state");
     require(windowsKeyTrackedAfterEvent(true,true,false,true),"Injected keydown cleared an existing physical hold");
+    require(windowsShouldHandleKey(false,0,0x47495649),"Physical Windows key was excluded");
+    require(windowsShouldHandleKey(false,0x47495649,0x47495649),"Physical key metadata matched Gikey's marker");
+    require(windowsShouldHandleKey(true,0,0x47495649),"Deskflow SendInput key was excluded");
+    require(!windowsShouldHandleKey(true,0x47495649,0x47495649),"Gikey replay re-entered its own hook");
     require(windowsWheelDelta(120,false)==-120&&windowsWheelDelta(-120,false)==120,"Standard wheel direction changed");
     require(windowsWheelDelta(120,true)==120&&windowsWheelDelta(-120,true)==-120,"Natural scrolling inverted D/F intent");
     Config cfg;InputSession session(cfg);QVector<QPair<QString,QString>> events;

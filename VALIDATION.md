@@ -541,3 +541,11 @@ Gifiles `src/MacWindow.mm`의 Qt 6.11.2 Cocoa 전용 보정:
   직전 바이너리 전체 본문 조회 1669/1688/1630ms(110/109/109개),
   수정 표준 첫 단계 1217/1245/1266ms(105/106/106개).
   후속 비표준 요소는 별도 단계이므로 두 단계의 첫 대상 수는 동일하지 않다.
+
+## 2026-11-29 · 분리된 접근성 노드와 Deskflow 원격 입력
+
+- Linux AT-SPI Collection이 반환한 후보 중 창 root까지 이어지지 않는 분리된 노드 하나가 전체 브라우저 보조 수집을 중단해, 본문 힌트만 남고 Chrome 탭이 빠지는 문제를 수정했다. 후보의 전체 부모 경로가 root 또는 이미 연결된 노드에 도달한 뒤에만 트리에 반영하며, 분리·순환·깊이 초과 후보는 해당 후보만 제외한다.
+- 실제 뽐뿌 전경 탭에서 수정 worker의 browser 단계가 오류 없이 148개 대상을 반환했고, 열린 Chrome 탭 3개를 모두 `page tab`으로 포함했다. 실행본 교체 후 Ctrl 두 번 호출 화면에서도 세 탭과 각 닫기 버튼이 클릭 후보로 표시되는 것을 `desk`로 확인하고 Esc로 취소했다.
+- Deskflow로 Mac/Windows 화면을 조작할 때 Linux Gikey가 원격행 `f`를 `web.action` 또는 `hint.key`로 소비한 로그를 확인했다. KWin EIS 입력 캡처의 activated/deactivated/disabled 신호를 따라 원격 캡처 중에는 로컬 Gikey를 비활성화하고 모든 키를 통과시킨다. 설치된 모듈에서 활성 상태를 재현해 `IsLive=false`, 화면에 보이는 `f` 입력 뒤 로컬 `web.action`/`hint.key` 0건, 해제 뒤 `IsLive=true`를 확인했다.
+- Windows Deskflow 클라이언트의 `SendInput` 키도 사용자 입력으로 처리한다. Gikey 자체 재전달 표식만 훅 재진입에서 제외하며, 저수준 훅 콜백 전에 비동기 modifier 상태가 갱신되지 않는 경우를 위해 훅이 추적한 눌림 상태도 함께 사용한다. 물리 키·표식 없는 합성 키 허용과 자체 표식 제외를 공통 입력 검사에 추가했다.
+- 원격 변경을 rebase한 최종 Linux Release 빌드 및 CTest 20/20 통과 후 `./run.sh`로 실행본과 KWin 모듈을 교체했다. macOS 수신 코드는 외부 주입 키를 차단하지 않아 변경하지 않았다. Windows 네이티브 빌드·실기와 실제 Mac/Windows 화면 결과는 이 Linux 환경에서 완료로 처리하지 않는다.

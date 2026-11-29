@@ -2,6 +2,7 @@
 #pragma once
 #include "core.h"
 #include <QStringList>
+#include <optional>
 
 // Shared accessibility tree bounds. A subtree past them is pruned, never
 // fatal: one deep wrapper chain (Google's AI overview sits past depth 40 from
@@ -12,6 +13,18 @@ inline int accessibilityChildBudget(int depth,int count,int &pruned){
     if(count>0&&depth>=accessibilityMaxDepth){++pruned;return 0;}
     if(count>accessibilityMaxChildren){++pruned;return accessibilityMaxChildren;}
     return count;
+}
+
+// Collection APIs can briefly retain detached nodes while a web page changes.
+// Build the complete ancestry first so an unreachable candidate cannot poison
+// the shared branch cache or discard unrelated browser controls.
+template<class Node,class Valid,class Terminal,class Parent,class Check>
+std::optional<QVector<Node>> accessibilityAncestorPath(Node node,Valid valid,Terminal terminal,Parent parent,Check check){
+    QVector<Node> path;
+    for(int depth=0;valid(node)&&depth<=accessibilityMaxDepth;++depth){
+        check();path.append(node);if(terminal(node))return path;node=parent(node);
+    }
+    return std::nullopt;
 }
 
 // Vimium's LocalHints considers explicit click handlers as well as native/ARIA

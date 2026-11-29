@@ -1,5 +1,7 @@
 # Windows 로컬 검증 · 2026-10-30
 
+> 2026-11-29부터 Deskflow 입력을 실제 사용자 키로 처리한다. 아래의 `GIKEY_TEST_INPUT_MARKER` 제한은 이 날짜의 과거 검증 조건이며 현재 실행본에는 적용되지 않는다. Gikey 자체 재전달 표식만 훅 재진입을 막는다.
+
 Windows 11 25H2, 2560×1440·100% 배율, MSVC 19.44, Qt 6.10.1 x64 Release에서 확인했다. 기존 `~/Sites/gikey` 클론을 `origin/main`의 `26aa9f9`까지 fast-forward한 뒤 작업했다. GitHub Actions는 실행하지 않았다.
 
 ## 수정과 자동 검사
