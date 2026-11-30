@@ -8,6 +8,7 @@
 int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     require(!windowsAsyncHeldKey(0x15)&&!windowsAsyncHeldKey(0x16)&&!windowsAsyncHeldKey(0x1a),"IME mode state blocked modifier trigger");
     require(windowsAsyncHeldKey(0xa0)&&windowsAsyncHeldKey(0x41)&&windowsAsyncHeldKey(0x19),"Real held keys were excluded");
+    require(windowsModifierKeyBlocks(0xa4,true)&&!windowsModifierKeyBlocks(0xa4,false)&&!windowsModifierKeyBlocks(0x15,true),"Modifier blocker ignored authoritative Windows key state");
     require(!windowsTrackedHeldKeyAfterEvent(0x15,false,true,false,false)&&!windowsTrackedHeldKeyAfterEvent(0x16,false,true,false,false)&&!windowsTrackedHeldKeyAfterEvent(0x1a,false,true,false,false),"IME mode keydown armed tracked state");
     require(windowsTrackedHeldKeyAfterEvent(0x41,false,true,false,false),"Physical keydown was excluded from tracked state");
     require(windowsKeyTrackedAfterEvent(false,true,false,false),"Physical keydown was not tracked");

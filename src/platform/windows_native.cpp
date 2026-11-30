@@ -86,7 +86,17 @@ class WindowsPlatform:public NativePlatform {
         k.capsLock=vk==VK_CAPITAL;
         k.controlSide=vk==VK_LCONTROL?1:vk==VK_RCONTROL?2:0;
         k.shift=scan==42||scan==54;
-        if(k.code==29||k.code==97||k.shift||k.capsLock){for(int i=1;i<256;++i)if(i!=VK_CONTROL&&(!k.shift||i!=VK_SHIFT)&&i!=int(vk)&&(active->pressed.contains(i)||(windowsAsyncHeldKey(i)&&(GetAsyncKeyState(i)&0x8000)))){k.otherHeld=true;break;}}
+        if(k.code==29||k.code==97){
+            for(int i=1;i<256;++i){
+                if(i==VK_CONTROL||i==int(vk))continue;
+                const bool tracked=active->pressed.contains(i);
+                const bool blocks=windowsModifierKeyBlocks(i,(GetAsyncKeyState(i)&0x8000)!=0);
+                if(tracked&&!blocks)active->pressed.remove(i);
+                if(blocks)k.otherHeld=true;
+            }
+        }else if(k.shift||k.capsLock){
+            for(int i=1;i<256;++i)if(i!=VK_CONTROL&&(!k.shift||i!=VK_SHIFT)&&i!=int(vk)&&(active->pressed.contains(i)||(windowsAsyncHeldKey(i)&&(GetAsyncKeyState(i)&0x8000)))){k.otherHeld=true;break;}
+        }
         k.escape=vk==VK_ESCAPE;k.backspace=vk==VK_BACK;k.letter=physicalLetter(scan);
         auto held=[&](DWORD key){return active->pressed.contains(key)||(GetAsyncKeyState(key)&0x8000);};
         k.modified=held(VK_LCONTROL)||held(VK_RCONTROL)||held(VK_LMENU)||held(VK_RMENU)||held(VK_LSHIFT)||held(VK_RSHIFT)||held(VK_LWIN)||held(VK_RWIN);

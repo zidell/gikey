@@ -6,6 +6,7 @@
 // them, so exclude them from every source of held-key evidence.
 inline bool windowsHeldKeyEligible(unsigned vk){return vk!=0x15&&vk!=0x16&&vk!=0x1a;}
 inline bool windowsAsyncHeldKey(unsigned vk){return windowsHeldKeyEligible(vk);}
+inline bool windowsModifierKeyBlocks(unsigned vk,bool asyncDown){return windowsAsyncHeldKey(vk)&&asyncDown;}
 // Ignored synthetic presses never arm Gikey, but their release can be the only
 // release emitted by a remapper after a physical press. Always let releases
 // clear the hook's tracked state; GetAsyncKeyState still protects a key that

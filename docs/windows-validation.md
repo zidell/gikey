@@ -91,3 +91,11 @@ Remove-Item Env:GIKEY_WORKER_STRESS_ITERATIONS, Env:QT_QPA_PLATFORM
 합성 keydown은 기존처럼 트리거 상태에 반영하지 않고, 합성 keyup은 같은 VK의 추적 상태를 해제하도록 Windows 훅 순서를 바꿨다. 실제 물리 키가 계속 눌린 경우에는 `GetAsyncKeyState`가 별도로 차단하므로 Ctrl 조합 보존 정책은 유지된다. 일반 물리 down/up, 합성 down, 물리 down 뒤 합성 up, 물리 hold 중 합성 down을 자동 검사에 추가했다.
 
 Windows Release 빌드와 자동 테스트 19개를 통과했다. 변경은 Windows 네이티브 키 훅에 한정되며 macOS/Linux 입력 경로는 바뀌지 않는다.
+
+## 2026-11-30 Windows 잔류 키 자동 복구
+
+실행 중인 본체에는 크래시나 worker timeout이 없었지만, 왼쪽 Alt(`VK 164`)가 훅의 `pressed` 집합에만 최대 1,186,547ms 남아 Ctrl 판정을 110회 차단했다. 같은 시점의 `GetAsyncKeyState`는 Alt가 해제됐다고 보고했으므로 실제 조합키가 아니라 놓친 key-up으로 생긴 잔류 상태였다. 개별 리매핑 키 예외만으로는 다른 키에서 같은 고착이 반복된다.
+
+Ctrl 이벤트 자체를 제외한 다른 키는 이전 훅 호출 뒤 Windows 비동기 상태가 갱신돼 있다. 따라서 Ctrl 판정 시 `pressed=true`이지만 유효한 비동기 down이 아닌 키를 잔류 상태로 분류해 `pressed`에서 제거하고, 현재 판정의 차단 키에서는 제외한다. 실제로 눌린 키와 비동기 상태만 있는 키는 계속 조합키로 판정한다.
+
+Windows Release 빌드와 전체 테스트 19개를 통과했다. 기존 실행본을 정상 종료한 뒤 Explorer 바로가기로 배포본을 재실행했고, 새 본체와 접근성 worker가 호출 셸 종료 뒤에도 유지됐다. 빌드 EXE와 배포 EXE의 SHA-256 일치 및 `준비 · Ctrl 두 번 탭` 상태를 확인했다. 이 변경은 Windows 저수준 입력 훅에만 적용하며 공통 더블 탭 상태기와 macOS/Linux 입력 경로는 바뀌지 않는다.
