@@ -183,4 +183,12 @@ if(BUILD_TESTING)
       target_compile_options(${test_target} PRIVATE /utf-8)
     endforeach()
   endif()
+  if(WIN32)
+    # CTest may be invoked outside run.ps1 from a shell whose PATH contains a
+    # different Qt application. Bind every test to the Qt used at configure
+    # time so a foreign Qt6Core.dll cannot crash or show a system error dialog.
+    get_property(gikey_test_names DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" PROPERTY TESTS)
+    set_tests_properties(${gikey_test_names} PROPERTIES
+      ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+  endif()
 endif()
