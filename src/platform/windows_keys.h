@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include <cstdint>
-// IME mode pseudo-keys report persistent state on Korean/Japanese layouts.
-// A real keydown is tracked separately; this only filters asynchronous state.
-inline bool windowsAsyncHeldKey(unsigned vk){return vk!=0x15&&vk!=0x16&&vk!=0x1a;}
+// IME mode pseudo-keys are toggles, not held physical inputs. Windows can
+// report both a persistent asynchronous state and an unmatched keydown for
+// them, so exclude them from every source of held-key evidence.
+inline bool windowsHeldKeyEligible(unsigned vk){return vk!=0x15&&vk!=0x16&&vk!=0x1a;}
+inline bool windowsAsyncHeldKey(unsigned vk){return windowsHeldKeyEligible(vk);}
 // Ignored synthetic presses never arm Gikey, but their release can be the only
 // release emitted by a remapper after a physical press. Always let releases
 // clear the hook's tracked state; GetAsyncKeyState still protects a key that
@@ -12,6 +14,9 @@ inline bool windowsKeyTrackedAfterEvent(bool tracked,bool down,bool up,bool igno
     if(up)return false;
     if(down&&!ignored)return true;
     return tracked;
+}
+inline bool windowsTrackedHeldKeyAfterEvent(unsigned vk,bool tracked,bool down,bool up,bool ignored){
+    return windowsHeldKeyEligible(vk)&&windowsKeyTrackedAfterEvent(tracked,down,up,ignored);
 }
 // Deskflow and other remote-input tools use SendInput without a distinct
 // marker. Treat those keys as user input; only Gikey's own replay is bypassed.

@@ -80,7 +80,7 @@ class WindowsPlatform:public NativePlatform {
         const bool own=!windowsShouldHandleKey((e->flags&LLKHF_INJECTED)!=0,e->dwExtraInfo,marker);
         const bool ignored=own;
         const bool tracked=active->pressed.contains(vk);
-        if(windowsKeyTrackedAfterEvent(tracked,k.down,k.up,ignored))active->pressed.insert(vk);else active->pressed.remove(vk);
+        if(windowsTrackedHeldKeyAfterEvent(vk,tracked,k.down,k.up,ignored))active->pressed.insert(vk);else active->pressed.remove(vk);
         if(own)return CallNextHookEx(nullptr,code,message,data);
         k.repeat=k.down&&tracked;
         k.capsLock=vk==VK_CAPITAL;
