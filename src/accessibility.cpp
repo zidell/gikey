@@ -165,6 +165,7 @@ struct Accessibility::Private {
     qint64 metadataNs=0,geometryNs=0,actionNs=0;
     QJsonObject profile(){QJsonObject roles;for(auto &role:roleCache)roles[role]=roles[role].toInt()+1;return {{"visited",visited},{"roles",roles},{"metadata_ms",metadataNs/1000000},{"geometry_ms",geometryNs/1000000},{"actions_ms",actionNs/1000000},{"elapsed_ms",timer.elapsed()}};}
     QJsonObject preparedWindow;
+    AtspiCoordType preparedCoordinates=ATSPI_COORD_TYPE_SCREEN;
     QJsonObject diagnostics;QString errorCode="accessibility_query_failed";
     void check(){if(timer.elapsed()>=budget){errorCode="accessibility_query_timeout";throw std::runtime_error("접근성 조회 시간 제한에 도달했습니다");}if(visited>=5000){errorCode="accessibility_tree_limit";throw std::runtime_error("접근성 트리 조회 제한에 도달했습니다");}}
     void prepare(const QJsonObject &window){
@@ -176,6 +177,7 @@ struct Accessibility::Private {
         // This avoids a desktop/application sweep for every held-scroll frame.
         if(preparedRoot&&!window["menu"].toBool()&&!preparedWindow["menu"].toBool()
            &&!window["id"].toString().isEmpty()&&preparedWindow["id"]==window["id"]&&preparedWindow["pid"]==window["pid"]){
+            coordinates=preparedCoordinates;
             try{atspi_accessible_clear_cache_single(preparedRoot.get());auto s=owned(atspi_accessible_get_state_set(preparedRoot.get()));
                 if(!state(s.get(),ATSPI_STATE_DEFUNCT)&&state(s.get(),ATSPI_STATE_SHOWING)){
                     const auto caption=window["title"].toString(),name=nodeName(preparedRoot.get());
@@ -224,7 +226,14 @@ struct Accessibility::Private {
                 auto s=owned(atspi_accessible_get_state_set(r.get()));
                 if(state(s.get(),ATSPI_STATE_DEFUNCT)||!state(s.get(),ATSPI_STATE_SHOWING))continue;
                 auto comp=owned(atspi_accessible_get_component_iface(r.get()));if(!comp)continue;
-                windowCandidates.append(r);windowEvidence.append({nodeName(r.get()),nodeBounds(comp.get()),true,state(s.get(),ATSPI_STATE_ACTIVE)});
+                auto rootBox=nodeBounds(comp.get());
+                // Native Wayland toolkits cannot know their desktop origin.
+                // AT-SPI marks SCREEN coordinates unavailable with INT_MIN;
+                // use WINDOW coordinates and the compositor's measured origin.
+                if(coordinates==ATSPI_COORD_TYPE_SCREEN&&(rootBox.x()<=-1e9||rootBox.y()<=-1e9)){
+                    coordinates=ATSPI_COORD_TYPE_WINDOW;rootBox=nodeBounds(comp.get());
+                }
+                windowCandidates.append(r);windowEvidence.append({nodeName(r.get()),rootBox,true,state(s.get(),ATSPI_STATE_ACTIVE)});
             }
         }
         if(!window["menu"].toBool()){
@@ -244,7 +253,7 @@ struct Accessibility::Private {
         // Match KWin's measured buffer rectangle instead of inferring margins
         // from the accessibility tree or stretching the root to client size.
         offset=accessibleWindowOffset(r,window);
-        diagnostics["coordinate_offset"]=QJsonArray{offset.x(),offset.y()};preparedWindow=window;preparedRoot=root;
+        diagnostics["coordinate_offset"]=QJsonArray{offset.x(),offset.y()};preparedWindow=window;preparedRoot=root;preparedCoordinates=coordinates;
 
     }
     struct DocumentViewport {QRectF box;QTransform transform;AtspiCoordType type=ATSPI_COORD_TYPE_SCREEN;};

@@ -141,7 +141,14 @@ void App::receiveData(const QJsonObject &data){
         if(!busy||data["request_id"].toString()!=currentRequestId){logEvent("worker.stale_reply",{{"request_id",data["request_id"]}},"warning");return;}
         logEvent("query.reply",{{"request_id",currentRequestId},{"error",data["error"]},{"error_code",data["error_code"]},{"query_ms",data["query_ms"]},{"visited",data["visited"]},{"raw_targets",data["targets"].toArray().size()}},data.contains("error")?"error":"debug");busy=false;timeout.stop();
         try{
-            require(!data.isEmpty(),"접근성 응답 형식 오류");require(!data.contains("error"),data["error"].toString());
+            require(!data.isEmpty(),"접근성 응답 형식 오류");
+            if(data.contains("error")&&!wanted&&QStringList{"a11y_app_not_registered","a11y_window_not_exposed"}.contains(data["error_code"].toString())){
+                if(!backend||!backend->ready()){cancel();return;}
+                coordinateGrid.start(rectFromJson(window["clientBox"]),cfg.alphabet);
+                logEvent("hints.coordinate_fallback",{{"request_id",currentRequestId},{"reason",data["error_code"]}});
+                report("앱이 접근성 요소를 제공하지 않음 · 좌표 선택 모드");draw();return;
+            }
+            require(!data.contains("error"),data["error"].toString());
             if(wanted){auto t=*wanted;wanted.reset();perform(t);return;}
             QVector<Target> candidates;for(auto v:data["targets"].toArray())candidates.append(Target::fromJson(v.toObject()));
             if(data["stage"]=="web"){stagedRequestId=currentRequestId;targets=assignWebTargets(candidates,{},cfg.alphabet);}

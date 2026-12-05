@@ -556,3 +556,13 @@ Gifiles `src/MacWindow.mm`의 Qt 6.11.2 Cocoa 전용 보정:
 - Deskflow로 Mac/Windows 화면을 조작할 때 Linux Gikey가 원격행 `f`를 `web.action` 또는 `hint.key`로 소비한 로그를 확인했다. KWin EIS 입력 캡처의 activated/deactivated/disabled 신호를 따라 원격 캡처 중에는 로컬 Gikey를 비활성화하고 모든 키를 통과시킨다. 설치된 모듈에서 활성 상태를 재현해 `IsLive=false`, 화면에 보이는 `f` 입력 뒤 로컬 `web.action`/`hint.key` 0건, 해제 뒤 `IsLive=true`를 확인했다.
 - Windows Deskflow 클라이언트의 `SendInput` 키도 사용자 입력으로 처리한다. Gikey 자체 재전달 표식만 훅 재진입에서 제외하며, 저수준 훅 콜백 전에 비동기 modifier 상태가 갱신되지 않는 경우를 위해 훅이 추적한 눌림 상태도 함께 사용한다. 물리 키·표식 없는 합성 키 허용과 자체 표식 제외를 공통 입력 검사에 추가했다.
 - 원격 변경을 rebase한 최종 Linux Release 빌드 및 CTest 20/20 통과 후 `./run.sh`로 실행본과 KWin 모듈을 교체했다. macOS 수신 코드는 외부 주입 키를 차단하지 않아 변경하지 않았다. Windows 네이티브 빌드·실기와 실제 Mac/Windows 화면 결과는 이 Linux 환경에서 완료로 처리하지 않는다.
+
+## 2026-12-05 — Linux msga와 접근성 미제공 앱
+
+- msga의 Qt 제거 후 자체 UI에 AT-SPI 연결이 없어 `a11y_app_not_registered`로 끝나는 것을 실제 로그에서 확인했다. msga 저장소에 표준 ATK/AT-SPI 어댑터를 추가했고 Linux 실행본에 반영했다.
+- Gikey는 SCREEN 원점이 AT-SPI의 사용 불가 sentinel일 때 WINDOW 좌표로 조회하고 KWin이 측정한 창 원점으로 변환한다. 같은 창을 재사용할 때 선택한 좌표계를 보존한다. 앱 이름 예외는 추가하지 않았다.
+- 최초 수집에서 앱 미등록/창 미노출이면 입력 소유권을 다시 확인한 뒤 좌표 선택을 시작한다. 대상 검증 실패, 시간 초과, 오래된 응답, 입력 소유권 상실은 이 전환의 대상이 아니다. 이전에는 빈 요소 목록에서만 좌표 선택에 들어가 미등록 앱은 오류로 종료됐다.
+- msga가 세로 스크롤바의 실제 영역·방향을 내보내도록 했다. Chromium의 scrollUp/Down 액션만으로 세로 스크롤을 인정하지 않던 기존 근거는 유지한다(`372f41b`, 이 문서의 세로 스크롤 검증 기록).
+- Linux 빌드 및 ctest 21/21 통과. 새 컨트롤러 테스트는 미지원 앱의 좌표 선택, 명시적인 좌표 선택 뒤 단 한 번 클릭, 대상 검증 실패·오래된 응답·입력 소유권 상실 시 전환 차단을 확인한다.
+- 실제 msga 창의 worker 수집 3회에서 매번 후보 51개와 스크롤 영역 1개를 얻었다(766–810ms). 모든 후보가 창 내부 좌표이고, page-priority 수집 및 클릭·스크롤 대상의 후속 검증도 통과했다. 실제 Slack 계정에 합성 키·클릭은 보내지 않았다.
+- 두 앱 모두 독립 사용자 systemd 실행본에 반영했다. 실제 확인한 OS는 Linux KDE Wayland다. macOS/Windows는 실행하지 않았다.
