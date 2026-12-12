@@ -26,6 +26,7 @@ class WebNavigator:public QObject {
     void receive();
     void disarm(bool stopHold=true,bool replayText=false);
     void failed();
+    void fallback(const QString &reason);
 public:
     WebNavigator(Backend &backend,const Config &cfg,std::function<bool()> hintsActive);
     ~WebNavigator();

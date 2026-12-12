@@ -51,6 +51,7 @@ class GikeyInputAdapter : public QObject, public InputEventFilter {
     WebInputSession web{Config{}};
     double wheelRemainder=0;
     QString scrollUp="d",scrollDown="f";
+    QSet<QString> webCommandKeys;
     bool firstScrollFrame=true,pointerRestorePending=false;
     QPointer<SurfaceInterface> restoreSurface;
     QPointF restorePosition;
@@ -113,9 +114,8 @@ class GikeyInputAdapter : public QObject, public InputEventFilter {
             {"clientBox",QJsonArray{c.x(),c.y(),c.width(),c.height()}},{"bufferBox",QJsonArray{b.x(),b.y(),b.width(),b.height()}},{"decorationTargets",decorationTargets(w)},{"popup",popup},{"menu",w!=workspace()->activeWindow()}};
     }
     QString identity() const {auto w=window();w.remove("title");return QString::fromUtf8(QJsonDocument(w).toJson(QJsonDocument::Compact));}
-    void clearWeb(bool=true){web.cancel();}
-    void pauseWeb(){web.suspend();}
-    void cancel(QString reason=""){clearWeb();scrollRepeat.reset();hintShift.reset();if(mode){diagnostic("input.cancel",{{"reason",reason},{"previous_mode",mode}});mode=0;events=QJsonArray{QJsonObject{{"type","cancel"}}};Q_EMIT Event("cancel",reason);}expected.clear();taps.reset();chordTrigger.reset();}
+    void pauseWeb(const QString &reason,QJsonObject fields={}){web.suspend(reason,fields);}
+    void cancel(QString reason=""){web.cancel(reason.isEmpty()?"adapter-cancel":reason);scrollRepeat.reset();hintShift.reset();if(mode){diagnostic("input.cancel",{{"reason",reason},{"previous_mode",mode}});mode=0;events=QJsonArray{QJsonObject{{"type","cancel"}}};Q_EMIT Event("cancel",reason);}expected.clear();taps.reset();chordTrigger.reset();}
     // Deliver to the verified client surface, never through the global pointer
     // motion path. Warping and restoring the real cursor triggers KWin's shake
     // effect even when its final coordinates are unchanged.
@@ -198,6 +198,7 @@ public:
         bus.connect("org.kde.KWin",QString(),"org.kde.KWin.EIS.InputCapture","disabled",this,SLOT(RemoteInputCaptureDisabled()));
         web.window=[this]{auto w=window();w["locked"]=locked();return w;};
         web.emitKey=[this](QString key){event("web-key",key);};
+        web.diagnostic=[this](QString name,QJsonObject fields){diagnostic(name,fields);};
         web.shortcut=[this](const WebShortcut &chord,const QJsonObject &target){
             if(!live()||!sameWindow(target,window()))return false;
             auto action=chord.key=="w"?WebKeyAction::Close:chord.key=="["?WebKeyAction::Back:
@@ -250,7 +251,7 @@ public:
             if(up)swallowed.remove(scan);
             return true;
         }
-        if(!live()){if(scan==KEY_LEFTCTRL||scan==KEY_RIGHTCTRL)diagnostic("trigger.rejected",{{"reason","adapter_not_live"},{"enabled",enabled},{"locked",locked()},{"lease_ms",lease.isValid()?lease.elapsed():-1}});cancel();return false;}
+        if(!live()){if(down&&webCommandKeys.contains(letter(scan))&&!e->modifiers&&supportedWebBrowser(window()))diagnostic("web.input_bypassed",{{"key",letter(scan)},{"reason","adapter-not-live"},{"enabled",enabled},{"locked",locked()},{"lease_ms",lease.isValid()?lease.elapsed():-1}});if(scan==KEY_LEFTCTRL||scan==KEY_RIGHTCTRL)diagnostic("trigger.rejected",{{"reason","adapter_not_live"},{"enabled",enabled},{"locked",locked()},{"lease_ms",lease.isValid()?lease.elapsed():-1}});cancel();return false;}
         if(mode==1){ // Escape belongs to hint mode even while recognition is pending.
             if(e->key==Qt::Key_Escape){
                 if(down){swallowed.insert(scan);cancel("escape");}
@@ -282,8 +283,8 @@ public:
             auto locked=xkb_state_serialize_mods(state,XKB_STATE_MODS_LOCKED);
             auto group=xkb_state_serialize_layout(state,XKB_STATE_LAYOUT_EFFECTIVE);
             return [this,original,depressed,latched,locked,group]() mutable {
-                if(!live())return false;
-                auto seat=waylandServer()->seat();if(!seat||!seat->keyboard())return false;
+                if(!live()){diagnostic("web.replay_rejected",{{"reason","adapter-not-live"},{"enabled",enabled},{"locked",this->locked()},{"lease_ms",lease.isValid()?lease.elapsed():-1}});return false;}
+                auto seat=waylandServer()->seat();if(!seat||!seat->keyboard()){diagnostic("web.replay_rejected",{{"reason","keyboard-seat-unavailable"}});return false;}
                 const auto previous=injecting;injecting=true;
                 const auto restore=qScopeGuard([&]{injecting=previous;});
                 seat->setTimestamp(now());seat->keyboard()->sendModifiers(depressed,latched,locked,group);
@@ -307,9 +308,9 @@ public:
         }
         return false; // Preserve every Ctrl press/release and every ordinary chord.
     }
-    bool pointerMotion(PointerMotionEvent *e) override {if(!injecting){cancelPointerRestore();pointerVisibility.moved(e->delta.x(),e->delta.y());if(mode)cancel("pointer-motion");else pauseWeb();}return false;}
-    bool pointerButton(PointerButtonEvent *) override {if(!injecting){restorePointer();pointerVisibility.clicked();taps.reset();chordTrigger.reset();if(mode)cancel("pointer-button");else pauseWeb();}return false;}
-    bool pointerAxis(PointerAxisEvent *e) override {if(!injecting){restorePointer();taps.reset();chordTrigger.reset();if(mode)cancel("pointer-scroll");else pauseWeb();}return false;}
+    bool pointerMotion(PointerMotionEvent *e) override {if(!injecting){cancelPointerRestore();pointerVisibility.moved(e->delta.x(),e->delta.y());if(mode)cancel("pointer-motion");else pauseWeb("pointer-motion",{{"delta_x",e->delta.x()},{"delta_y",e->delta.y()}});}return false;}
+    bool pointerButton(PointerButtonEvent *) override {if(!injecting){restorePointer();pointerVisibility.clicked();taps.reset();chordTrigger.reset();if(mode)cancel("pointer-button");else pauseWeb("pointer-button");}return false;}
+    bool pointerAxis(PointerAxisEvent *e) override {if(!injecting){restorePointer();taps.reset();chordTrigger.reset();if(mode)cancel("pointer-scroll");else pauseWeb("pointer-scroll");}return false;}
     bool touchDown(TouchDownEvent *) override {cancel("touch");return false;}
 Q_SIGNALS:
     void Event(QString type,QString key);
@@ -341,9 +342,9 @@ public Q_SLOTS:
         Config config;config.webAuto=bindings["enabled"].toBool(true);
         config.webUp=up;config.webDown=down;config.webClose=close;config.webBack=back;
         config.webPrevTab=prev;config.webNextTab=next;config.webReopen=reopen;config.webReload=reload;
-        web.configure(config);
+        web.configure(config);webCommandKeys=config.webAuto?QSet<QString>{up,down,close,back,prev,next,reopen,reload}:QSet<QString>{};
         scrollUp=upKey;scrollDown=downKey;taps.interval=tapMs;taps.hold=holdMs;taps.side=ctrlSide=="left"?1:ctrlSide=="right"?2:0;
-        chordTrigger.side=taps.side;chordTrigger.reset();taps.reset();enabled=true;lease.start();diagnostic("input.configured",{{"tap_ms",tapMs},{"hold_ms",holdMs},{"side",ctrlSide}});return true;
+        chordTrigger.side=taps.side;chordTrigger.reset();taps.reset();enabled=true;lease.start();diagnostic("input.configured",{{"tap_ms",tapMs},{"hold_ms",holdMs},{"side",ctrlSide},{"web_trace_version",1}});return true;
     }
     QString Poll(){lease.restart();auto result=events;events=QJsonArray{};return QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Compact));}
     QString Snapshot(){return QString::fromUtf8(QJsonDocument(window()).toJson(QJsonDocument::Compact));}
@@ -354,7 +355,7 @@ public Q_SLOTS:
         web.setContext(QJsonDocument::fromJson(observation.toUtf8()).object(),QJsonDocument::fromJson(context.toUtf8()).object(),clock.elapsed(),mode!=0);return true;
     }
     bool WebAction(QString key,int steps,bool replay,bool discard,QString validation){
-        if(!live()||mode){web.cancel();return false;}
+        if(!live()||mode){diagnostic("web.execute_rejected",{{"key",key},{"reason",mode?"hint-mode":"adapter-not-live"},{"mode",mode},{"enabled",enabled},{"locked",locked()},{"lease_ms",lease.isValid()?lease.elapsed():-1}});web.cancel(mode?"hint-mode":"adapter-not-live");return false;}
         return web.execute(key,steps,replay,discard,QJsonDocument::fromJson(validation.toUtf8()).object(),clock.elapsed());
     }
     bool Act(double x,double y,int wheel,bool newTab){

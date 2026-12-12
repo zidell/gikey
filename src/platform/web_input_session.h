@@ -35,6 +35,7 @@ class WebInputSession {
     void drain(qint64 now);
     void resetMotion();
     void reconcile(unsigned current=0);
+    void trace(const QString &event,QJsonObject fields={}) const;
 public:
     explicit WebInputSession(const Config &config):cfg(config){}
     bool deferWindow=false;
@@ -43,15 +44,16 @@ public:
     std::function<QJsonObject()> window;
     std::function<bool(unsigned)> keyIsDown;
     std::function<void(QString)> emitKey;
+    std::function<void(QString,QJsonObject)> diagnostic;
     std::function<bool(const WebShortcut &,const QJsonObject &)> shortcut;
     // Fallback for desktop-free test adapters without native event payloads.
     std::function<bool(const QString &,const QJsonObject &)> replay;
     std::function<bool(const QPointF &,int,const QJsonObject &,bool)> scroll;
-    void configure(const Config &config){cancel();cfg=config;}
-    void cancel();
-    void suspend(){cancel();}
+    void configure(const Config &config){cancel("configure");cfg=config;}
+    void cancel(const QString &reason="external-cancel",QJsonObject fields={});
+    void suspend(const QString &reason="pointer-activity",QJsonObject fields={}){cancel(reason,fields);}
     void setContext(const QJsonObject &,const QJsonObject &value,qint64,bool=false){
-        if(value.contains("stop_hold")||value["suspend"].toBool())cancel();
+        if(value.contains("stop_hold")||value["suspend"].toBool())cancel("context-disarmed");
     }
     bool key(const NativeKey &event,qint64 now,bool enabled,bool hints);
     void tick(qint64 now,bool enabled,bool hints);

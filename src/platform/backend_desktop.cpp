@@ -42,6 +42,9 @@ struct Backend::Private {
         web.keyIsDown=[this](unsigned code){return platform->keyIsDown(code);};
 #endif
         web.emitKey=[this](QString key){session.emitEvent("web-key",key);};
+        web.diagnostic=[owner](QString name,QJsonObject fields){
+            QMetaObject::invokeMethod(owner,[name,fields]{logEvent(name,fields,"debug");},Qt::QueuedConnection);
+        };
         web.shortcut=[this](const WebShortcut &key,const QJsonObject &w){return platform->shortcut(key,w);};
         web.replay=[this](const QString &text,const QJsonObject &w){return platform->replay(text,w);};
         web.scroll=[this](const QPointF &point,int amount,const QJsonObject &w,bool pixels){return pixels?platform->scrollPixels(point,amount,w):platform->scrollLines(point,amount,w);};
@@ -65,17 +68,17 @@ struct Backend::Private {
                             {"exact_elapsed_ms",trace.depth?now-trace.begin:0},{"last_exact_ms",trace.lastMs},{"since_last_exact_ms",trace.lastEnd<0?-1:now-trace.lastEnd}});
                     },Qt::QueuedConnection);
                 }
-                web.suspend();session.cancel("pointer-activity");
+                web.suspend(activity.cause==NativeActivity::Pointer?pointerEvent(activity.pointerEvent):activityCause(activity.cause),{{"native_type",int(activity.nativeType)},{"source_pid",activity.sourcePid},{"injected",activity.injected},{"delta_x",activity.deltaX},{"delta_y",activity.deltaY},{"scroll_y",activity.scrollY}});session.cancel("pointer-activity");
             };
             platform->setCapsTriggerEnabled(cfg.trigger=="ctrl_capslock");
             platform->start();
-            QObject::connect(&monitor,&QTimer::timeout,owner,[this]{if(lease.elapsed()>2000){web.cancel();session.cancel("lease");}else {try{
+            QObject::connect(&monitor,&QTimer::timeout,owner,[this]{if(lease.elapsed()>2000){web.cancel("heartbeat-expired");session.cancel("lease");}else {try{
 #ifdef Q_OS_MACOS
                 // Refresh hint focus outside the event tap. Web focus is refreshed
                 // by WebNavigator; avoid AX calls at scrolling frame cadence.
                 if(session.state()&&focusRefresh.elapsed()>=100){exactSnapshot(1);focusRefresh.restart();}
 #endif
-                session.valid();session.repeatScroll(clock.elapsed());web.tick(clock.elapsed(),true,session.state()!=0);}catch(...){web.cancel();session.cancel("window-query-failed");}}});monitor.setTimerType(Qt::PreciseTimer);monitor.start(16);
+                session.valid();session.repeatScroll(clock.elapsed());web.tick(clock.elapsed(),true,session.state()!=0);}catch(...){web.cancel("window-query-failed");session.cancel("window-query-failed");}}});monitor.setTimerType(Qt::PreciseTimer);monitor.start(16);
         }
     }
 };

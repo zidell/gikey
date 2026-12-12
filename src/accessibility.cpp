@@ -370,9 +370,9 @@ struct Accessibility::Private {
             matches={bodyCandidates[0]};implicitBody=true;
         }
         if(matches.size()>1){
-            QStringList ids;QVector<QStringList> ancestry;
+            QStringList ids,focusRoles;QVector<QStringList> ancestry;
             for(auto &match:matches){
-                ids.append(nodeId(match.get()));QStringList parents;auto current=match;
+                ids.append(nodeId(match.get()));focusRoles.append(cachedRole(match.get()));QStringList parents;auto current=match;
                 for(int depth=0;current&&depth<=accessibilityMaxDepth;++depth){
                     check();current=cachedParent(current.get());
                     if(!current)break;auto id=nodeId(current.get());if(parents.contains(id))break;parents.append(id);
@@ -381,20 +381,20 @@ struct Accessibility::Private {
                 ancestry.append(parents);
             }
             auto leaf=focusedWebLeaf(ids,ancestry);
-            if(leaf<0)return {{"safe",false},{"reason","focus-changing"}};
+            if(leaf<0)return {{"safe",false},{"reason","focus-changing"},{"diagnostic",QJsonObject{{"focused_matches",matches.size()},{"ambiguous_ancestry",true},{"focus_roles",QJsonArray::fromStringList(focusRoles)}}}};
             auto selected=matches[leaf];matches={selected};
         }
-        if(matches.size()!=1)return {{"safe",false},{"reason","focus-changing"}};
+        if(matches.size()!=1)return {{"safe",false},{"reason","focus-changing"},{"diagnostic",QJsonObject{{"focused_matches",matches.size()},{"body_candidates",bodyCandidates.size()}}}};
         auto node=matches[0];
-        auto focusId=nodeId(node.get());QVector<Ref<AtspiAccessible>> chain;Ref<AtspiAccessible> document;bool reached=false;
+        auto focusId=nodeId(node.get());QStringList focusRoles;QVector<Ref<AtspiAccessible>> chain;Ref<AtspiAccessible> document;bool reached=false;
         if(implicitBody){chain=bodyChain;document=node;reached=true;}
-        for(int depth=0;!implicitBody&&node&&depth<=accessibilityMaxDepth;++depth){check();++visited;atspi_accessible_clear_cache_single(node.get());auto states=owned(atspi_accessible_get_state_set(node.get()));auto role=cachedRole(node.get());
+        for(int depth=0;!implicitBody&&node&&depth<=accessibilityMaxDepth;++depth){check();++visited;atspi_accessible_clear_cache_single(node.get());auto states=owned(atspi_accessible_get_state_set(node.get()));auto role=cachedRole(node.get());focusRoles.append(role);
             // A clicked link/group may retain focus after scrolling offscreen.
             // SHOWING describes viewport visibility, not keyboard ownership.
             // Only the active document/root must remain visible; a defunct
             // node is still retried rather than treated as confirmed body focus.
             if(state(states.get(),ATSPI_STATE_DEFUNCT)||(role=="document web"&&!state(states.get(),ATSPI_STATE_VISIBLE))||(nodeId(node.get())==nodeId(root.get())&&!isVisible(states.get())))return {{"safe",false},{"reason","hidden-node"}};
-            if(webTextFocus(role,state(states.get(),ATSPI_STATE_EDITABLE)))return {{"safe",false},{"textInput",true},{"focus",focusId}};
+            if(webTextFocus(role,state(states.get(),ATSPI_STATE_EDITABLE)))return {{"safe",false},{"textInput",true},{"focus",focusId},{"focusRole",focusRoles.value(0)},{"focusPath",QJsonArray::fromStringList(focusRoles)},{"diagnostic",QJsonObject{{"editable",state(states.get(),ATSPI_STATE_EDITABLE)},{"ancestor_depth",depth}}}};
             if(QStringList{"terminal","application","list box","menu","popup menu"}.contains(role))return {{"safe",false},{"reason","blocking-role"},{"focusRole",role}};
             if(depth==0&&!webBodyFocus(role))return {{"safe",false},{"reason","non-body-role"},{"focusRole",role}};
             if(role=="document web"){if(document)return {{"safe",false},{"reason","nested-document"}};document=node;}
@@ -418,7 +418,7 @@ struct Accessibility::Private {
             if(pointFound)break;
         }
         if(!pointFound)return {{"safe",false},{"reason","scroll-target-changing"}};
-        QJsonObject result{{"focusKind",implicitBody?"document-default":"element"},{"scrollPoint",QJsonArray{scrollPoint.x(),scrollPoint.y()}},{"safe",true},{"focus",focusId},{"document",nodeId(document.get())},{"viewport",rectToJson(viewport)}};
+        QJsonObject result{{"focusRole",focusRoles.value(0)},{"focusPath",QJsonArray::fromStringList(focusRoles)},{"focusKind",implicitBody?"document-default":"element"},{"scrollPoint",QJsonArray{scrollPoint.x(),scrollPoint.y()}},{"safe",true},{"focus",focusId},{"document",nodeId(document.get())},{"viewport",rectToJson(viewport)}};
         if(!webContextSafe(result,rectFromJson(window["clientBox"])))return {{"safe",false},{"reason","geometry"},{"diagnostic",QJsonObject{{"viewport",result["viewport"]},{"scrollPoint",result["scrollPoint"]},{"clientBox",window["clientBox"]},{"focusKind",result["focusKind"]}}}};
         webDocument=document;webViewport=viewport;webTransform=transform;return result;
     }

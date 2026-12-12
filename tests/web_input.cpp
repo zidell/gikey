@@ -234,5 +234,30 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
         require(frames>stopped,"Held scroll failed to resume after renewed evidence");
         heldSession.cancel();stopped=frames;heldSession.tick(20744,true,false);require(frames==stopped,"Cancellation retained held motion");
     }
+    // Explain an accepted AX result rejected by the native gate, and report
+    // actual replay delivery independently from the navigator's intention.
+    {
+        WebInputSession traced(cfg);QVector<QPair<QString,QJsonObject>> events;int returned=0;
+        traced.window=[&]{return w;};traced.emitKey=[](QString){};
+        traced.diagnostic=[&](QString name,QJsonObject fields){events.append({name,fields});};
+        auto edge=[&](unsigned code,QString letter,bool down,int time){
+            NativeKey e;e.code=code;e.letter=letter;e.down=down;e.up=!down;
+            e.retain=[&]{return [&]{++returned;return true;};};return traced.key(e,time,true,false);
+        };
+        edge(33,"f",true,100);edge(34,"g",true,101);
+        require(!traced.execute("f",5,false,false,body,120),"Unowned held key did not reject execution");
+        auto find=[&](QString name){for(auto &e:events)if(e.first==name)return e.second;return QJsonObject{};};
+        auto rejection=find("web.execute_rejected"),replay=find("web.input_replayed");
+        require(rejection["reason"]=="other-key-held"&&rejection["safe"].toBool()&&!rejection["unmodified"].toBool(),"Native rejection lost its exact condition");
+        require(replay["delivered_events"].toInt()==2&&replay["complete"].toBool()&&returned==2,"Replay intention was mistaken for actual delivery");
+        require(!QJsonDocument(replay).toJson().contains("\"g\""),"Replay diagnostics recorded ordinary typing");
+        edge(33,"f",false,121);edge(34,"g",false,122);events.clear();
+        edge(33,"f",true,200);traced.suspend("pointer-motion");
+        require(find("web.input_cancelled")["reason"]=="pointer-motion","Pointer cancellation cause was lost");
+        edge(33,"f",false,201);events.clear();
+        edge(33,"f",true,300);w["id"]="different";traced.cancel("window-changed");
+        replay=find("web.input_replayed");
+        require(!replay["complete"].toBool()&&replay["delivered_events"].toInt()==0&&!replay["same_window"].toBool(),"Undelivered replay was logged as successful");w["id"]="1";
+    }
     puts("PASS: Mac web ownership, tap/hold/reversal/release, editor replay, queues, modifiers, leases, hints and window boundaries");return 0;
 }catch(const std::exception &e){fprintf(stderr,"FAIL: %s\n",e.what());return 1;}}
