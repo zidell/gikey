@@ -156,11 +156,14 @@ void App::receiveData(const QJsonObject &data){
             QJsonArray metadata;int scrolls=0;for(auto &t:targets){if(t.kind=="scroll")++scrolls;if(metadata.size()<64)metadata.append(QJsonObject{{"id",t.id},{"role",t.role},{"kind",t.kind},{"code",t.code},{"box",rectToJson(t.box)}});}
             logEvent("targets.assigned",{{"request_id",currentRequestId},{"raw",candidates.size()},{"filtered",targets.size()},{"scroll_regions",scrolls},{"target_metadata",metadata}});
             if(!backend->ready()){logEvent("mode.ready_rejected",{{"request_id",currentRequestId}},"warning");cancel();return;}
-            if(targets.isEmpty())coordinateGrid.start(rectFromJson(window["clientBox"]),cfg.alphabet);
+            const bool titleOnly=!targets.isEmpty()&&std::all_of(targets.cbegin(),targets.cend(),[](const auto &t){return t.role=="title bar button";});
+            const bool parsec=QStringList{"parsecd","parsecd.exe","parsec","parsec.exe","com.parsecgaming.parsec"}.contains(window["app"].toString(),Qt::CaseInsensitive);
+            // Keep the decoration hints available via Backspace at the grid root.
+            if(targets.isEmpty()||(parsec&&titleOnly))coordinateGrid.start(rectFromJson(window["clientBox"]),cfg.alphabet);
             if(data["stage"]=="web")sendBrowser({{"operation",data["supplement"].toBool()?"web-supplement":"browser-controls"},{"window",window},{"budget_ms",cfg.timeoutMs-100},{"request_id",stagedRequestId}});
             logEvent("hints.presented",{{"request_id",currentRequestId},{"targets",targets.size()},{"elapsed_ms",started.elapsed()}});
-            if(coordinateGrid.active())report("접근성 요소 없음 · 좌표 선택 모드");
-            else if(std::all_of(targets.cbegin(),targets.cend(),[](auto &t){return t.role=="title bar button";}))report("창 버튼만 인식 · Backspace로 내부 좌표 선택");
+            if(coordinateGrid.active())report(titleOnly?"Parsec 좌표 선택 · Backspace로 창 버튼":"접근성 요소 없음 · 좌표 선택 모드");
+            else if(titleOnly)report("창 버튼만 인식 · Backspace로 내부 좌표 선택");
             else report(QString("%1개 · %2ms (접근성 %3ms)").arg(targets.size()).arg(started.elapsed()).arg(data["query_ms"].toInt())+(data["source"]=="native-terminal-viewport"?" · 터미널 전체 스크롤":"")+(data.contains("notice")?" · "+data["notice"].toString():QString()));draw();
         }catch(const std::exception &e){cancel(QString::fromUtf8(e.what()));}
 }

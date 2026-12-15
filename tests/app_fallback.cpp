@@ -21,6 +21,20 @@ struct AppWorkerTest {
         Config cfg;App app(cfg,{});QCoreApplication::removePostedEvents(&app);
         app.backend=std::make_unique<Backend>(cfg);
         app.window={{"id","fixture"},{"pid",42},{"clientBox",QJsonArray{100,100,900,700}}};
+        Target button;button.id="close";button.role="title bar button";button.box={950,70,24,24};
+        auto collect=[&](QString name,QJsonArray items){
+            app.window["app"]=name;app.currentRequestId="fixture";app.busy=true;
+            app.receiveData({{"request_id","fixture"},{"targets",items}});
+        };
+        collect("parsecd",{button.json()});
+        check(app.coordinateGrid.active()&&app.coordinateGrid.region()==QRectF(100,100,900,700),"Parsec did not start on its client area");
+        app.key("backspace");
+        check(!app.coordinateGrid.active()&&app.targets.size()==1&&clicks==0,"Parsec lost title hints");app.cancel();
+        collect("other",{button.json()});
+        check(!app.coordinateGrid.active()&&app.targets.size()==1,"other app changed");app.cancel();
+        Target content;content.id="content";content.role="button";content.box={150,150,100,40};
+        collect("parsecd",{button.json(),content.json()});
+        check(!app.coordinateGrid.active()&&app.targets.size()==2,"Parsec content hints lost");app.cancel();
         auto reply=[&](QString code){app.busy=true;app.currentRequestId="fixture";app.receiveData({{"request_id","fixture"},{"error","fixture unavailable"},{"error_code",code}});};
         for(auto code:{"a11y_app_not_registered","a11y_window_not_exposed"}){
             reply(code);check(app.coordinateGrid.active(),"unsupported app did not enter coordinate selection");
