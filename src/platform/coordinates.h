@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include "core.h"
+#include "web_navigation.h"
 #include <QJsonArray>
 #include <QTransform>
 #include <cmath>
@@ -48,10 +49,13 @@ inline QPointF accessibleWindowOffset(const QRectF &root,const QJsonObject &wind
 
 inline bool chromiumAppAccessibleTitle(const QString &title,const QJsonObject &native){
     const auto app=native["app"].toString(),caption=native["title"].toString();
-    if(caption.isEmpty()||(!app.startsWith("chrome-")&&!app.startsWith("chromium-")))return false;
-    // Chromium app windows may append a label only to the accessible title.
+    if(caption.isEmpty())return false;
+    // AT-SPI can append the profile to a regular Chrome window as well as a PWA.
+    const bool appWindow=app.startsWith("chrome-")||app.startsWith("chromium-");
+    if(!appWindow&&!(chromiumWebIdentity(app)&&(caption.endsWith(" - Chrome")||
+        caption.endsWith(" - Google Chrome")||caption.endsWith(" - Chromium"))))return false;
     const auto prefix=caption+QStringLiteral(" - ");
-    return title.startsWith(prefix)&&title.size()>prefix.size();
+    return title.startsWith(prefix)&&!title.mid(prefix.size()).trimmed().isEmpty();
 }
 
 // AT-SPI may omit ACTIVE or leave it on a different window in the same process.
