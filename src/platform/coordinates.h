@@ -59,22 +59,27 @@ inline bool chromiumAppAccessibleTitle(const QString &title,const QJsonObject &n
 }
 
 // AT-SPI may omit ACTIVE or leave it on a different window in the same process.
-// Prefer the compositor's caption and measured geometry when they identify a window.
-struct AccessibleWindowEvidence {QString title;QRectF box;bool showing=false,active=false;};
+// Chrome also decorates accessible names with localized tab state. A unique
+// visible frame of the measured size in the target PID needs no title match.
+// For equal sizes use the caption, never a stale ACTIVE flag alone.
+struct AccessibleWindowEvidence {QString title;QRectF box;bool showing=false,active=false,frame=false;};
 inline int accessibleWindowIndex(const QVector<AccessibleWindowEvidence> &windows,const QJsonObject &native){
-    enum class Match { None, Active, ChromiumAppTitle, Caption, ActiveCaption };
+    enum class Match { None, Active, FrameSize, ChromiumAppTitle, Caption, ActiveCaption };
     const auto caption=native["title"].toString();
+    const bool chromium=chromiumWebIdentity(native["app"].toString());
     Match best=Match::None;
     int chosen=-1;
     for(int i=0;i<windows.size();++i){
         const auto &w=windows[i];
         if(!w.showing)continue;
-        auto match=w.active?Match::Active:Match::None;
+        auto match=w.active&&!chromium?Match::Active:Match::None;
         const bool exact=!caption.isEmpty()&&w.title==caption;
-        if(exact||chromiumAppAccessibleTitle(w.title,native)){
+        const bool labeled=chromiumAppAccessibleTitle(w.title,native);
+        if(exact||labeled||(chromium&&w.frame)){
             try{
                 accessibleWindowOffset(w.box,native);
-                match=exact?(w.active?Match::ActiveCaption:Match::Caption):Match::ChromiumAppTitle;
+                match=exact?(w.active?Match::ActiveCaption:Match::Caption):
+                      labeled?Match::ChromiumAppTitle:Match::FrameSize;
             }catch(const std::exception &){}
         }
         if(match==Match::None)continue;

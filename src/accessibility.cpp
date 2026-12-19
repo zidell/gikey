@@ -180,8 +180,13 @@ struct Accessibility::Private {
             coordinates=preparedCoordinates;
             try{atspi_accessible_clear_cache_single(preparedRoot.get());auto s=owned(atspi_accessible_get_state_set(preparedRoot.get()));
                 if(!state(s.get(),ATSPI_STATE_DEFUNCT)&&state(s.get(),ATSPI_STATE_SHOWING)){
-                    const auto caption=window["title"].toString(),name=nodeName(preparedRoot.get());
-                    if(!caption.isEmpty()&&(name==caption||chromiumAppAccessibleTitle(name,window))){
+                    // A tab change does not replace the Chrome frame. Keep the
+                    // verified KWin ID -> AT-SPI object binding across title changes.
+                    const bool boundFrame=preparedWindow["app"]==window["app"]&&
+                        chromiumWebIdentity(window["app"].toString())&&cachedRole(preparedRoot.get())=="frame";
+                    const auto caption=window["title"].toString();
+                    const auto name=boundFrame?QString():nodeName(preparedRoot.get());
+                    if(boundFrame||(!caption.isEmpty()&&(name==caption||chromiumAppAccessibleTitle(name,window)))){
                         auto c=owned(atspi_accessible_get_component_iface(preparedRoot.get()));if(c){offset=accessibleWindowOffset(nodeBounds(c.get()),window);root=preparedRoot;preparedWindow=window;return;}
                     }
                 }
@@ -233,7 +238,8 @@ struct Accessibility::Private {
                 if(coordinates==ATSPI_COORD_TYPE_SCREEN&&(rootBox.x()<=-1e9||rootBox.y()<=-1e9)){
                     coordinates=ATSPI_COORD_TYPE_WINDOW;rootBox=nodeBounds(comp.get());
                 }
-                windowCandidates.append(r);windowEvidence.append({nodeName(r.get()),rootBox,true,state(s.get(),ATSPI_STATE_ACTIVE)});
+                const bool frame=chromiumWebIdentity(window["app"].toString())&&cachedRole(r.get())=="frame";
+                windowCandidates.append(r);windowEvidence.append({nodeName(r.get()),rootBox,true,state(s.get(),ATSPI_STATE_ACTIVE),frame});
             }
         }
         if(!window["menu"].toBool()){

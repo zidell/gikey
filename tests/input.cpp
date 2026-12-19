@@ -66,6 +66,21 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     require(accessibleWindowIndex(profiles,browser)==-1,"Profile matching leaked to another app");
     browser["app"]="google-chrome";browser["title"]="Page";
     require(accessibleWindowIndex(profiles,browser)==-1,"Partial page caption accepted");
+    browser["title"]="YouTube Music - Chrome";
+    QVector<AccessibleWindowEvidence> frames{
+        {"YouTube Music - 오디오 재생 - Chrome - 개인",{0,0,1370,890},true,false,true},
+        {"Other",{0,0,800,600},true,true,true}};
+    require(accessibleWindowIndex(frames,browser)==0,"Localized tab state lost the unique Chrome frame");
+    frames[0].title="Unrelated accessible name";
+    require(accessibleWindowIndex(frames,browser)==0,"Unique frame depended on the caption");
+    frames[1].box=frames[0].box;
+    require(accessibleWindowIndex(frames,browser)==-2,"Stale ACTIVE broke a frame size tie");
+    frames[0].title="YouTube Music - Chrome - Profile";
+    require(accessibleWindowIndex(frames,browser)==0,"Caption did not disambiguate equal frames");
+    frames[0].showing=false;frames[1].frame=false;
+    require(accessibleWindowIndex(frames,browser)==-1,"Hidden frame or unrelated popup selected by size");
+    frames[1].frame=true;frames[1].active=false;browser["app"]="other";
+    require(accessibleWindowIndex(frames,browser)==-1,"Frame matching leaked to another app");
     require(accessibleWindowOffset({0,0,1370,890},csd)==QPointF(229,69),"CSD buffer origin mismatch");
     require(QRectF(45,45,1280,800).translated(accessibleWindowOffset({0,0,1370,890},csd))==rectFromJson(csd["clientBox"]),"CSD content offset incorrect");
     require(accessibleWindowOffset({0,0,1280,800},csd)==QPointF(274,114),"Client-sized root mapping changed");
