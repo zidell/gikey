@@ -1,0 +1,110 @@
+name: Desktop CI and release
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            arch: win64_msvc2022_64
+            package: windows-x64
+          - os: macos-15
+            arch: clang_64
+            package: macos-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4
+        with:
+          version: '6.8.3'
+          arch: ${{ matrix.arch }}
+          cache: true
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+      - run: cmake --build build --config Release --parallel 3
+      - run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory Gikey | Out-Null
+          Copy-Item build/Release/gikey.exe,config.toml,README.md,LICENSE -Destination Gikey
+          Copy-Item resources/fonts/LICENSE Gikey/font-license.txt
+          Copy-Item vendor/tomlplusplus.LICENSE Gikey/tomlplusplus-license.txt
+          windeployqt --release --no-translations Gikey/gikey.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Path Gikey -DestinationPath gikey-windows-x64.zip
+      - name: Package macOS
+        if: runner.os == 'macOS'
+        run: |
+          mkdir Gikey
+          cp -R build/gikey.app Gikey/
+          cp README.md LICENSE vendor/tomlplusplus.LICENSE Gikey/
+          cp resources/fonts/LICENSE Gikey/font-license.txt
+          lipo -verify_arch arm64 Gikey/gikey.app/Contents/MacOS/gikey
+          macdeployqt Gikey/gikey.app -always-overwrite -no-strip
+          codesign --force --deep --sign - Gikey/gikey.app
+          codesign --verify --deep --strict Gikey/gikey.app
+          ditto -c -k --keepParent Gikey gikey-macos-arm64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.package }}
+          path: gikey-${{ matrix.package }}.zip
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-24.04
+    container: fedora:45
+    steps:
+      - name: Install Fedora KDE development dependencies
+        run: |
+          dnf install -y git gcc-c++ cmake make extra-cmake-modules kwin-devel qt6-qtbase-devel qt6-qtdeclarative-devel layer-shell-qt-devel kdecoration-devel libxkbcommon-devel at-spi2-core-devel glib2-devel dbus-devel python3 ninja-build patch patchelf pkgconf-pkg-config libinput-devel wayland-devel tar gzip which google-noto-sans-fonts
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+      - run: cmake --build build --parallel 3
+      - run: ctest --test-dir build --output-on-failure --no-tests=error
+      # The KWin plugin must be compiled against the installed compositor SDK.
+      - run: git -c safe.directory="$GITHUB_WORKSPACE" archive --prefix=gikey/ -o gikey-linux-source.tar.gz HEAD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-source
+          path: gikey-linux-source.tar.gz
+          if-no-files-found: error
+
+  release:
+    needs: [desktop, linux]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    concurrency: gikey-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish tested main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum gikey-windows-x64.zip gikey-macos-arm64.zip gikey-linux-source.tar.gz > SHA256SUMS
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA" || exit 0
+          tag="build-$GITHUB_RUN_NUMBER"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Gikey · Build $GITHUB_RUN_NUMBER" --latest \
+            --notes "Windows x64 (unsigned ZIP), macOS Apple silicon (ad-hoc signed, not notarized), Linux KDE Wayland (build from source against your local KWin SDK). Commit $GITHUB_SHA." \
+            gikey-windows-x64.zip gikey-macos-arm64.zip gikey-linux-source.tar.gz SHA256SUMS

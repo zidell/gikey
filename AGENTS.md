@@ -1,7 +1,7 @@
 # Project instructions
 
 - For zidell/gikey, commit your own changes and push immediately after each commit without waiting for a separate request. If the remote is ahead, pull with rebase and retry. Never force push.
-- Build and test on each local OS. Do not add, register, enable, or run GitHub Actions workflows for this repository.
+- Keep local development builds, tests and restarts independent of CI. On every main push, GitHub Actions builds and tests Windows, macOS and Linux, then publishes the tested tip to GitHub Releases. Pull requests only run CI.
 - Default local build scripts must build successfully before gracefully stopping and restarting the app. A failed build must leave the running app intact.
 - Build-only and diagnostic/preview invocations must not restart the running tray/menu-bar app.
 - Preserve OS permission boundaries and the user's login-startup preference. Do not enable login startup automatically when it was not already enabled.

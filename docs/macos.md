@@ -9,7 +9,7 @@ export PATH="$(brew --prefix qt)/bin:$PATH"
 ./build-macos.sh
 ```
 
-각 Mac에서 로컬 빌드합니다. 스크립트는 빌드·Qt 배포·Developer ID 서명과 검증이 성공한 뒤 기존 앱을 정상 종료하고 `~/Library/Caches/gikey/local-run/gikey.app`으로 복사해 LaunchServices로 재실행합니다. 로그인 시 자동 실행 선호는 바꾸지 않습니다. `./build-macos.sh --build-only`는 배포·서명까지 검증하고 실행 중인 앱을 유지합니다. 진단·미리보기 인수도 기존 앱을 재시작하지 않습니다. GitHub Actions는 사용하지 않으며 공증은 별도입니다.
+각 Mac에서 로컬 빌드합니다. 스크립트는 빌드·Qt 배포·Developer ID 서명과 검증이 성공한 뒤 기존 앱을 정상 종료하고 `~/Library/Caches/gikey/local-run/gikey.app`으로 복사해 LaunchServices로 재실행합니다. 로그인 시 자동 실행 선호는 바꾸지 않습니다. `./build-macos.sh --build-only`는 배포·서명까지 검증하고 실행 중인 앱을 유지합니다. 진단·미리보기 인수도 기존 앱을 재시작하지 않습니다. 로컬 서명과 공증은 별개입니다. GitHub Actions의 Apple Silicon 배포본은 임시 서명하며 공증하지 않습니다.
 
 첫 빌드에는 키체인의 유효한 Developer ID Application 인증서가 하나 필요합니다. 여러 개라면 `GIKEY_SIGN_IDENTITY`에 사용할 인증서의 SHA-1 지문을 지정합니다. 성공한 서명의 인증서 지문과 팀은 gitignored `local/macos-signing-identity`에 고정됩니다. 빌드 디렉터리를 지워도 이 핀은 유지되며, 기존 실행본의 팀과도 대조합니다. 이후 인증서가 없거나 다른 identity·팀으로 바뀌면 실행 중인 앱을 종료하기 전에 실패하며, 임시 서명으로 대체하지 않습니다. 인증서 갱신은 이 핀을 명시적으로 갱신한 뒤 진행합니다.
 

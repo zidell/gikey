@@ -61,7 +61,7 @@ macOS·Windows는 공통 코드와 앱 식별자 생산 경로 및 회귀 테스
 ## 재검증
 
 로컬 빌드 후 `ctest --test-dir ~/.cache/gikey/cpp-build --output-on-failure`.
-일반 `./run.sh`는 빌드 성공 후 앱을 재실행합니다. GitHub Actions는 사용하지 않습니다.
+일반 `./run.sh`는 빌드 성공 후 앱을 재실행합니다. GitHub Actions 배포는 로컬 실행과 별도로 진행합니다.
 
 화면 검증은 데스크 스킬을 시작하고 `tests/fixtures/browser.html`을 브라우저로
 연 뒤 진행합니다. `desk key --repeat 2 ctrl`은 검증된 한 동작 안에서 연타를

@@ -12,6 +12,12 @@
 
 외부 API·네트워크 추론·LLM을 사용하지 않습니다. 일반 컨트롤은 OS 접근성 API로 조회하며 OCR·아이콘 검출은 연결하지 않았습니다. 접근성 정보가 없는 화면은 키보드로 좌표를 직접 선택할 수 있습니다. Linux Ghostty의 패널 선택에는 로컬 화면의 테두리 검출도 사용합니다. OS별 네이티브 코드는 구현되어 있지만 실제 권한·입력·배율 테스트는 해당 OS에서 마무리해야 합니다. [검증 기록](VALIDATION.md)을 참고하세요.
 
+## 다운로드
+
+[최신 릴리즈](https://github.com/zidell/gikey/releases/latest)에서 Windows x64 ZIP(미서명), macOS Apple Silicon ZIP(임시 서명, 미공증), Linux KDE Wayland 소스 묶음과 SHA256SUMS를 제공합니다. Windows는 압축을 풀고 폴더 안의 gikey.exe를 실행하세요. Linux는 실행 중인 KWin 버전에 맞춰 로컬에서 빌드합니다.
+
+`main`에 push하면 [GitHub Actions](https://github.com/zidell/gikey/actions/workflows/release.yml)가 세 OS의 빌드와 테스트를 실행합니다. 모두 성공한 커밋이 여전히 main의 최신 커밋이면 `build-실행번호` 태그로 배포합니다. PR에서는 배포하지 않습니다.
+
 ## 실행과 빌드
 
 Linux KDE Wayland:
@@ -26,7 +32,7 @@ Linux 기본 실행은 빌드 후 별도 사용자 systemd 서비스에서 트�
 
 - macOS: [설치·권한·최종 테스트](docs/macos.md), `./build-macos.sh` → `build/gikey.app`
 - Windows: [설치·권한·최종 테스트](docs/windows.md), `./run.ps1 -BuildOnly` → `build/Release/gikey.exe`
-- 빌드·테스트는 각 로컬 OS에서 수행합니다. GitHub Actions 워크플로는 사용하지 않습니다. 기본 빌드 스크립트는 성공 후 기존 앱을 정상 종료하고 새 버전으로 재실행합니다. 실패하면 기존 앱을 유지합니다.
+- 개발·디버깅은 각 OS에서 로컬 빌드와 테스트로 진행합니다. 기본 빌드 스크립트는 성공 후 기존 앱을 정상 종료하고 새 버전으로 재실행합니다. 실패하면 기존 앱을 유지합니다.
 
 필요한 의존성을 자동으로 시스템에 설치하지 않습니다. Linux는 CMake·컴파일러·Qt 6·KWin SDK·AT-SPI/GObject·LayerShellQt·KDecoration3 개발 패키지가 필요합니다. Windows·macOS 빌드는 KWin·AT-SPI 패키지에 의존하지 않습니다. 실행에 Python은 필요하지 않습니다.
 
