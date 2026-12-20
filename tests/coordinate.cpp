@@ -10,6 +10,10 @@ int main(int argc,char **argv){
     QCoreApplication app(argc,argv);
     try{
         CoordinateGrid grid;Config cfg;QRectF parsec(688,305,1889,1057);
+        for(auto size:{QSizeF(16,16),QSizeF(16.01,16),QSizeF(16,16.01)}){
+            grid.start(QRectF(QPointF(),size),cfg.alphabet);
+            check(grid.precise()==(size==QSizeF(16,16)),"Both sides must be at most 16 logical pixels");
+        }
         grid.start(parsec,cfg.alphabet);auto cells=grid.cells();QSet<QString> codes;
         for(auto &t:cells){check(parsec.contains(t.box)&&t.kind=="coordinate"&&t.role=="manual grid region","Grid fabricated an AX control or escaped the active window");codes.insert(t.code);}
         check(cells.size()==9&&codes.size()==9,"Grid codes are not unique");
@@ -18,7 +22,8 @@ int main(int argc,char **argv){
             bool found=false;for(auto &t:grid.cells())if(t.box.contains(wanted)){check(grid.choose(t.code),"Valid region rejected");found=true;break;}
             check(found&&++levels<20,"Grid failed to converge on the chosen point");
         }
-        check(std::abs(grid.region().center().x()-wanted.x())<=2&&std::abs(grid.region().center().y()-wanted.y())<=2,"Coordinate click exceeded its logical precision bound");
+        check(std::abs(grid.region().center().x()-wanted.x())<=8&&std::abs(grid.region().center().y()-wanted.y())<=8,"Coordinate click exceeded its logical precision bound");
+        check(levels==5,"1889x1057 should take five choices");
         check(grid.back()&&!grid.precise(),"Backspace did not restore the parent region");
         while(grid.back()){}check(grid.region()==parsec&&!grid.back(),"Backtracking escaped the root window");
         auto root=grid.region();check(!grid.choose("invalid")&&grid.region()==root,"Invalid code changed the region");

@@ -3,14 +3,14 @@
 #include <QApplication>
 #include <QJsonArray>
 #include <iostream>
-namespace { bool inputReady=true;int clicks=0; }
+namespace { bool inputReady=true;int clicks=0;QPointF clickedPoint; }
 struct Backend::Private {};
 Backend::Backend(const Config &,bool):d(std::make_unique<Private>()){}
 Backend::~Backend()=default;
 QJsonObject Backend::snapshot(){return {};}
 bool Backend::ready(){return inputReady;}
 bool Backend::act(const QPointF &,int,bool){return false;}
-bool Backend::coordinateClick(const QPointF &){++clicks;return true;}
+bool Backend::coordinateClick(const QPointF &point){clickedPoint=point;++clicks;return true;}
 void Backend::setWebContext(const QJsonObject &,const QJsonObject &){}
 bool Backend::webAction(const QString &,int,bool,bool,const QJsonObject &){return false;}
 void Backend::cancel(){}
@@ -47,9 +47,11 @@ struct AppWorkerTest {
         app.receiveData({{"request_id","stale"},{"error","fixture"},{"error_code","a11y_app_not_registered"}});
         check(!app.coordinateGrid.active()&&app.busy,"stale reply started coordinate selection");app.cancel();
         reply("a11y_app_not_registered");
-        for(int depth=0;app.coordinateGrid.active()&&depth<12;++depth){
+        for(int depth=0;depth<4;++depth){
+            check(app.coordinateGrid.active()&&clicks==0,"900x700 clicked before the fourth choice");
             auto code=app.coordinateGrid.cells()[0].code;for(auto c:code)app.key(QString(c));
         }
+        check(clickedPoint==QPointF(100+900./162,100+700./162),"Click missed the chosen cell center");
         check(clicks==1&&!app.coordinateGrid.active(),"explicit coordinate selection did not complete exactly one guarded click");
     }
 };

@@ -21,8 +21,11 @@ public:
     bool active() const{return !history.isEmpty();}
     QRectF region() const{return active()?history.last():QRectF();}
     int depth() const{return history.size()-1;}
-    // Logical screen coordinates: at most two units of center error per axis.
-    bool precise() const{return active()&&region().width()<=4&&region().height()<=4;}
+    // Click the center once the maximum error is eight logical pixels per axis.
+    bool precise() const{
+        constexpr double maxSide=16;
+        return active()&&region().width()<=maxSide&&region().height()<=maxSide;
+    }
     QVector<Target> cells() const{
         QVector<Target> result;if(!active())return result;
         int digits=1,capacity=alphabet.size();while(capacity<9){capacity*=alphabet.size();++digits;}
