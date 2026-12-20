@@ -4,6 +4,8 @@
 
 키보드 힌트로 **현재 활성 창**의 버튼을 클릭하고 스크롤 영역을 조작하는 로컬 데스크톱 앱. C++20 + Qt 6으로 만들었으며 트레이·메뉴바에 상주합니다.
 
+[![Gikey의 키보드 힌트로 버튼을 클릭하고 화면을 스크롤하는 모습](assets/demo.gif)](https://zidell.github.io/gikey/)
+
 | OS | 트리거 | 요소 조회 / 입력 |
 |---|---|---|
 | Linux KDE Wayland | 같은 쪽 Ctrl 두 번 탭 또는 Ctrl+Shift/Caps Lock+Ctrl 해제 | AT-SPI / 세션 한정 KWin 어댑터 |
