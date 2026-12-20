@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gikey — 키보드로 클릭하고 스크롤하세요</title>
+<meta name="description" content="현재 창에 표시되는 짧은 힌트를 입력해 버튼을 누르고 스크롤하세요. macOS, Windows, Linux KDE Wayland용 오픈소스 앱입니다.">
+<link rel="canonical" href="https://zidell.github.io/gikey/">
+<link rel="icon" href="logo.png">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://zidell.github.io/gikey/">
+<meta property="og:title" content="Gikey — 키보드로 클릭하고 스크롤하세요">
+<meta property="og:description" content="노란 힌트로 클릭하고 파란 힌트로 스크롤하는 방법을 직접 체험해 보세요.">
+<meta property="og:image" content="https://zidell.github.io/gikey/logo.png">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Gikey","applicationCategory":"UtilitiesApplication","operatingSystem":"macOS, Windows, Linux KDE Wayland","url":"https://zidell.github.io/gikey/","license":"https://www.gnu.org/licenses/gpl-3.0.html","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}
+</script>
+<style>
+main { max-width:700px; margin:auto }
+[aria-current] { font-weight:bold }
+.demo { font:15px system-ui,sans-serif; background:#eef1f5; color:#20252d; border:1px solid #adb6c2; border-radius:10px; overflow:hidden }
+.bar { display:flex; padding:12px; gap:8px; align-items:center; background:#dde3eb }
+.bar strong { margin-right:auto }
+.demo button { font:inherit; color:inherit; cursor:pointer; background:white; border:1px solid #adb6c2; border-radius:6px; padding:6px 10px }
+.demo button:hover { border-color:#20252d }
+.demo button[aria-pressed=true] { background:#ffe799 }
+.sheet { position:relative; margin:24px 16px 16px; background:white; border-radius:6px }
+.list { height:210px; overflow:auto; padding:0 16px; border-radius:inherit }
+.list p { margin:0; padding:14px 0; border-bottom:1px solid #dde3eb }
+.sheet:has(.blue:not([hidden])), .scrolling { outline:2px solid #69c9ff }
+.demo .hint { position:absolute; padding:1px 5px; background:#ffdf64; border:1px solid #202020; border-radius:3px; font:bold 15px monospace; color:#101010 }
+.target { position:relative; margin:10px 0 0 9px }
+.yellow { top:-12px; left:-12px }
+.demo .blue { background:#69c9ff; right:-5px; top:-12px }
+.controls { display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:0 12px 12px }
+output { flex:1 0 150px }
+</style>
+</head>
+<body>
+<main>
+<nav><p>[ <a href="?lang=en" lang="en">English</a> | <a href="?lang=ko" lang="ko">한국어</a> | <a href="?lang=zh-CN" lang="zh-CN">中文</a> | <a href="?lang=ja" lang="ja">日本語</a> | <a href="?lang=es" lang="es">Español</a> ]</p></nav>
+<hr>
+<h1><img src="logo.png" width="40" height="40" alt=""> Gikey</h1>
+<p><i data-t="tag">키보드로 클릭하고 스크롤하세요.</i></p>
+<p data-t="intro">Ctrl을 두 번 누르면 현재 창의 버튼과 스크롤 영역에 짧은 글자가 붙습니다. 원하는 곳의 글자를 입력하세요. macOS에서는 Cmd를 두 번 누르면 됩니다.</p>
+<hr>
+<h2 data-t="contents">목차</h2>
+<ol>
+<li><a href="#motivation" data-t="why">개발 동기</a></li>
+<li><a href="#download" data-t="download">다운로드와 설치</a></li>
+<li><a href="#how" data-t="how">사용 방법</a></li>
+<li><a href="#preview" data-t="preview">화면 미리보기</a></li>
+<li><a href="#privacy" data-t="privacy">개인정보</a></li>
+<li><a href="#info" data-t="info">배포 정보</a></li>
+</ol>
+<hr>
+<h2 id="motivation">1. <span data-t="why">개발 동기</span></h2>
+<p data-t="reason">글을 쓰다가 버튼 하나를 누르려고 마우스로 손을 옮길 때가 있습니다. Gikey는 앱마다 다른 단축키를 외우지 않고도 키보드 위에 손을 둔 채 작업을 이어 가려고 만들었습니다.</p>
+<h2 id="download">2. <span data-t="download">다운로드와 설치</span></h2>
+<p><a href="https://github.com/zidell/gikey/archive/refs/heads/main.zip" data-t="zip">소스 코드 다운로드 (ZIP)</a></p>
+<p data-t="build">현재는 소스를 받아 CMake와 Qt 6으로 직접 빌드합니다. 아래에서 운영체제별 준비 사항을 확인하세요.</p>
+<ul>
+<li><a href="https://github.com/zidell/gikey/blob/main/docs/macos.md">macOS 12+</a> · <code>./build-macos.sh</code> (Developer ID Application)</li>
+<li><a href="https://github.com/zidell/gikey/blob/main/docs/windows.md">Windows 10/11</a> · <code>.\run.ps1</code></li>
+<li><a href="https://github.com/zidell/gikey#readme">Linux KDE Wayland</a> · <code>./run.sh</code></li>
+</ul>
+<h2 id="how">3. <span data-t="how">사용 방법</span></h2>
+<ul>
+<li data-t="click">노란 힌트를 입력하면 버튼을 한 번 클릭합니다.</li>
+<li data-t="scroll">파란 힌트를 입력한 뒤 D로 위로, F로 아래로 스크롤합니다.</li>
+<li data-t="grid">힌트가 없는 곳은 Backspace를 눌러 3×3 격자로 위치를 좁혀 갑니다. Esc로 취소합니다.</li>
+</ul>
+<h2 id="preview">4. <span data-t="preview">화면 미리보기</span></h2>
+<p data-t="try">가상의 파일 목록으로 만든 목업입니다. A로 즐겨찾기를 켜거나 S를 누른 뒤 F로 아래로 내려 보세요. 화면의 키를 눌러도 됩니다.</p>
+<div class="demo" tabindex="0" role="group" aria-labelledby="preview">
+  <div class="bar">
+    <strong data-t="files">내 파일</strong>
+    <div class="target">
+      <button id="star" aria-pressed="false"><span id="icon">☆</span> <span data-t="favorite">즐겨찾기</span></button>
+      <button class="hint yellow">A</button>
+    </div>
+  </div>
+  <div class="sheet">
+    <div class="list" tabindex="-1"></div>
+    <button class="hint blue">S</button>
+  </div>
+  <div class="controls">
+    <output data-t="ready">힌트를 선택하세요</output>
+    <button hidden>D ↑</button><button hidden>F ↓</button>
+    <button id="reset" data-t="reset">다시 시작</button>
+  </div>
+</div>
+<h2 id="privacy">5. <span data-t="privacy">개인정보</span></h2>
+<p data-t="local">Gikey는 운영체제의 접근성 기능으로 현재 창의 요소를 찾습니다. 힌트 생성은 기기에서 처리하며 외부 AI 서비스나 API 키가 필요 없습니다.</p>
+<h2 id="info">6. <span data-t="info">배포 정보</span></h2>
+<ul><li><a href="https://github.com/zidell/gikey/blob/main/LICENSE">GNU GPL v3.0</a></li></ul>
+<hr>
+<address><a href="https://github.com/zidell/gikey">github.com/zidell/gikey</a></address>
+</main>
+<script src="page.js"></script>
+</body>
+</html>
