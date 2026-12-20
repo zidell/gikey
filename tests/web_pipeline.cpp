@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 // Real desktop Backend + queued input signals + WebNavigator + child process.
 // Only native OS primitives and the child's accessibility provider are fakes.
 #include "backend.h"

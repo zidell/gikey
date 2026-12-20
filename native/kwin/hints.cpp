@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 // Session-only KWin input adapter; app data never leaves the local session bus.
 #include <QQmlExtensionPlugin>
 #include <qqml.h>

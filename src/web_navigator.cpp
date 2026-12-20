@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 #include "web_navigator.h"
 #include "platform/native.h"
 #include "platform/web_navigation.h"

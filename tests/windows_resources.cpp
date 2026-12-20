@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 // Opt-in visible fixture: never sends input or attaches to another application's tree.
 #include <windows.h>
 #include <psapi.h>

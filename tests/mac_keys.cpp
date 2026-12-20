@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 #include "platform/mac_keys.h"
 #include "platform/mac_event_source.h"
 #include "platform/mac_web_focus.h"

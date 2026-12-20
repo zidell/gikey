@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 #include "core.h"
 #include "platform/web_navigation.h"
 #include "platform/web_hints.h"

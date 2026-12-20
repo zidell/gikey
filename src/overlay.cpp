@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 #include "overlay.h"
 #include "hint_layout.h"
 #include "hint_font.h"

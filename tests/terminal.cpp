@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 #include "platform/terminal_panes.h"
 #include <QPainter>
 #include <QCoreApplication>

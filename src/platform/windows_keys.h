@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include <cstdint>
 // IME mode pseudo-keys report persistent state on Korean/Japanese layouts.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 #include "platform/input_session.h"
 #include "platform/windows_keys.h"
 #include "platform/coordinates.h"

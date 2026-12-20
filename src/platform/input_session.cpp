@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 #include "input_session.h"
 #include "logging.h"
 InputSession::InputSession(const Config &cfg):scrollUp(cfg.up),scrollDown(cfg.down){taps.interval=cfg.tapMs;taps.hold=cfg.holdMs;taps.side=cfg.side=="left"?1:cfg.side=="right"?2:0;chordTrigger.side=taps.side;capsChord=cfg.trigger=="ctrl_capslock";useChord=capsChord||cfg.trigger=="ctrl_shift";}

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "native.h"
 #include "../../native/kwin/held_scroll.h"

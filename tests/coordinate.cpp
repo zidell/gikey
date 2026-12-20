@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 #include "coordinate_grid.h"
 #include "platform/point_guard.h"
 #include "platform/input_session.h"

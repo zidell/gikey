@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 #include "platform/decoration_targets.h"
 #include <QCoreApplication>
 #include <cstdio>
