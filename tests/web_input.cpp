@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "platform/web_input_session.h"
 #include <QCoreApplication>
+#include <QJsonDocument>
 #include <cstdio>
 int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     Config cfg;WebInputSession s(cfg);
