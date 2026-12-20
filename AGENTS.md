@@ -1,6 +1,14 @@
 # Project instructions
 
-- For zidell/gikey, commit your own changes and push immediately after each commit without waiting for a separate request. If the remote is ahead, pull with rebase and retry. Never force push.
+## Commit, push and deploy after every change
+
+After local verification, **immediately commit your own changes, push to `main` and complete deployment without waiting for another request or confirmation**. This repository rule overrides the global push-on-request default.
+If the remote is ahead, run `git pull --rebase` and retry. Never force push.
+Verify the remote commit and follow the applicable CI and deployment workflows through completion.
+Verify the published GitHub Release includes the tested Windows, macOS and Linux builds.
+
+## Local development and CI
+
 - Keep local development builds, tests and restarts independent of CI. On every main push, GitHub Actions builds and tests Windows, macOS and Linux, then publishes the tested tip to GitHub Releases. Pull requests only run CI.
 - Default local build scripts must build successfully before gracefully stopping and restarting the app. A failed build must leave the running app intact.
 - Build-only and diagnostic/preview invocations must not restart the running tray/menu-bar app.
