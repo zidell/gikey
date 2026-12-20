@@ -5,7 +5,7 @@
 After local verification, **immediately commit your own changes, push to `main` and complete deployment without waiting for another request or confirmation**. This repository rule overrides the global push-on-request default.
 If the remote is ahead, run `git pull --rebase` and retry. Never force push.
 Verify the remote commit and follow the applicable CI and deployment workflows through completion.
-Verify the published GitHub Release includes the tested Windows, macOS and Linux builds.
+Verify the published GitHub Release includes the Windows ZIP, macOS DMG, Linux source archive and SHA256SUMS.
 
 ## Local development and CI
 
