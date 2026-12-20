@@ -19,7 +19,7 @@
 main { max-width:700px; margin:auto }
 [aria-current] { font-weight:bold }
 video { display:block; width:100%; height:auto }
-figcaption { margin-top:.5em; line-height:1.5 }
+p, li { line-height:1.5 }
 figure { margin:1em 0 }
 </style>
 </head>
@@ -28,25 +28,23 @@ figure { margin:1em 0 }
 <nav><p>[ <a href="?lang=en" lang="en">English</a> | <a href="?lang=ko" lang="ko">한국어</a> | <a href="?lang=zh-CN" lang="zh-CN">中文</a> | <a href="?lang=ja" lang="ja">日本語</a> | <a href="?lang=es" lang="es">Español</a> ]</p></nav>
 <hr>
 <h1><img src="logo.png" width="40" height="40" alt=""> Gikey</h1>
-<p><i data-t="tag">키보드로 클릭하고 스크롤하세요.</i></p>
-<p data-t="intro">Gikey는 현재 창의 버튼과 스크롤 영역에 짧은 글자를 표시합니다. Windows와 Linux에서는 같은 쪽 Ctrl을, macOS에서는 Cmd를 두 번 누르면 됩니다.</p>
-<figure id="preview">
-<video width="1280" height="800" autoplay loop muted playsinline controls poster="gikey-preview.png" aria-describedby="caption">
-  <source src="gikey.mp4" type="video/mp4">
-  <a href="gikey.mp4">Gikey MP4</a>
-</video>
-<figcaption id="caption" data-t="caption">브라우저에서의 사용 예시입니다. Ctrl을 두 번 누르면 앞에 있는 창에만 힌트가 뜹니다. A로 경로를 저장한 뒤 다시 Ctrl을 두 번 누르고 S로 본문을 선택합니다. F로 아래로, D로 위로 스크롤하고 Esc로 마칩니다.</figcaption>
-</figure>
-<hr>
-<h2 id="motivation" data-t="motivation">개발 동기</h2>
 <p data-t="story">마우스 없이 키보드만으로 웹을 탐색할 수 있는 Vimium에서 영감을 받았습니다. 웹을 넘어 데스크톱 전체를 같은 방식으로 제어하고 싶었습니다.</p>
 <p data-t="platforms">기존에 써 본 도구들은 반응이 느리거나 특정 운영체제에서만 작동하는 경우가 많았습니다. 그래서 Windows, macOS, Linux에서 모두 쓸 수 있는 Gikey를 만들었습니다.</p>
 <p data-t="browsers">브라우저는 Chrome, Edge 등 Chromium 기반 브라우저만 공식 지원합니다.</p>
+<figure id="preview">
+<video width="1280" height="800" autoplay loop muted playsinline controls poster="gikey-preview.png" aria-labelledby="how" aria-describedby="instructions">
+  <source src="gikey.mp4" type="video/mp4">
+  <a href="gikey.mp4">Gikey MP4</a>
+</video>
+</figure>
+<hr>
 <h2 id="how" data-t="how">사용 방법</h2>
-<ul>
-<li data-t="click">노란 힌트를 입력하면 버튼을 한 번 클릭합니다.</li>
-<li data-t="scroll">파란 힌트를 입력한 뒤 D로 위로, F로 아래로 스크롤합니다.</li>
-<li data-t="grid">힌트가 없는 곳은 Backspace를 눌러 3×3 격자로 위치를 좁혀 갑니다. Esc로 취소합니다.</li>
+<ul id="instructions">
+<li data-t="intro">Windows와 Linux에서는 같은 쪽 Ctrl을, macOS에서는 Cmd를 두 번 누릅니다. 현재 창의 버튼과 스크롤 영역에 힌트가 나타납니다.</li>
+<li data-t="click">노란 힌트를 입력하면 해당 버튼을 클릭합니다. 영상에서는 A로 경로를 저장합니다.</li>
+<li data-t="scroll">파란 힌트로 영역을 선택한 뒤 F로 아래로, D로 위로 스크롤합니다. 영상에서는 다시 Ctrl을 두 번 누르고 S로 본문을 선택합니다.</li>
+<li data-t="web">웹 자동 탐색이 켜져 있으면 지원 브라우저의 본문에서는 힌트를 띄우지 않고도 F와 D로 스크롤할 수 있습니다.</li>
+<li data-t="grid">원하는 곳에 힌트가 없으면 Backspace를 누르고 3×3 격자에서 위치를 좁혀 갑니다. 선택한 칸이 16×16 논리 픽셀 이하면 중앙을 클릭합니다. Esc로 취소합니다.</li>
 </ul>
 <h2 id="download" data-t="download">다운로드와 설치</h2>
 <p><a href="https://github.com/zidell/gikey/archive/refs/heads/main.zip" data-t="zip">소스 코드 다운로드 (ZIP)</a></p>
