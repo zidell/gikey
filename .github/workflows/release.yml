@@ -97,13 +97,15 @@ jobs:
     steps:
       - name: Install Fedora KDE development dependencies
         run: |
-          dnf install -y git gcc-c++ cmake make extra-cmake-modules kwin-devel libepoxy-devel libdrm-devel vulkan-loader-devel vulkan-headers qt6-qtbase-devel qt6-qtdeclarative-devel layer-shell-qt-devel kdecoration-devel libxkbcommon-devel at-spi2-core-devel glib2-devel dbus-devel python3 ninja-build patch patchelf pkgconf-pkg-config libinput-devel wayland-devel tar gzip which google-noto-sans-fonts
+          dnf install -y git gcc-c++ cmake make extra-cmake-modules kwin-devel libepoxy-devel libdrm-devel vulkan-loader-devel vulkan-headers qt6-qtbase-devel qt6-qtdeclarative-devel layer-shell-qt-devel kdecoration-devel libxkbcommon-devel at-spi2-core-devel glib2-devel dbus-daemon dbus-devel python3 ninja-build patch patchelf pkgconf-pkg-config libinput-devel wayland-devel tar gzip which google-noto-sans-fonts
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
       - run: cmake --build build --parallel 3
-      - run: ctest --test-dir build --output-on-failure --no-tests=error
+      - name: Run tests with an isolated accessibility bus
+        run: |
+          dbus-run-session -- sh -c 'AT_SPI_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" ctest --test-dir build --output-on-failure --no-tests=error'
       # The KWin plugin must be compiled against the installed compositor SDK.
       - run: git -c safe.directory="$GITHUB_WORKSPACE" archive --prefix=gikey/ -o gikey-linux-source.tar.gz HEAD
       - uses: actions/upload-artifact@v4

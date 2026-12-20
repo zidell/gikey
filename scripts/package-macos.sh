@@ -7,7 +7,7 @@ mkdir Gikey
 cp -R build/gikey.app Gikey/
 cp README.md LICENSE vendor/tomlplusplus.LICENSE Gikey/
 cp resources/fonts/LICENSE Gikey/font-license.txt
-lipo -verify_arch arm64 "$app/Contents/MacOS/gikey"
+lipo "$app/Contents/MacOS/gikey" -verify_arch arm64
 if [[ "$SIGN_RELEASE" == true ]]; then
   identity=$(security find-identity -v -p codesigning |
     awk -v team="($TEAM_ID)" '/"Developer ID Application: / && index($0,team) {print $2}')

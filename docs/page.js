@@ -26,6 +26,13 @@ const translations = {
   download: ['Download and installation','下载与安装','ダウンロードとインストール','Descarga e instalación'],
   how: ['How it works','使用方法','使い方','Cómo se usa'],
   zip: ['Download source code (ZIP)','下载源代码 (ZIP)','ソースコードをダウンロード (ZIP)','Descargar código fuente (ZIP)'],
+  installMac: [
+    'On Mac, open the DMG and drag Gikey to Applications. Allow Accessibility and Input Monitoring on first launch.',
+    '在 Mac 上打开 DMG，将 Gikey 拖到“应用程序”文件夹。首次启动时请允许辅助功能和输入监控权限。',
+    'Mac では DMG を開き、Gikey をアプリケーションフォルダにドラッグします。初回起動時にアクセシビリティと入力監視を許可してください。',
+    'En Mac, abre el DMG y arrastra Gikey a Aplicaciones. Al abrirlo por primera vez, permite el acceso a Accesibilidad y Monitorización de entrada.'
+  ],
+  sourceBuild: ['Build from source', '从源码构建', 'ソースからビルド', 'Compilar desde el código fuente'],
   packages: ['The Windows build is unsigned. See the release notes for macOS signing and notarization status. On Linux, build from source for your installed KWin version.', 'Windows 版未签名，macOS 版的签名和公证状态请查看发布说明。Linux 版需根据本机 KWin 版本从源码构建。', 'Windows 版は未署名です。macOS 版の署名と公証の状況はリリースノートをご覧ください。Linux ではインストール済みの KWin に合わせてビルドしてください。', 'La versión de Windows no está firmada. Consulta la firma y notarización de macOS en las notas de la versión. En Linux, compila el código para tu versión de KWin.'],
   build: ['Build from source with CMake and Qt 6. Check the requirements for your platform below.','从源码构建需要 CMake 和 Qt 6。请查看下方对应系统的要求。','ソースからビルドするには CMake と Qt 6 が必要です。各 OS の要件は以下をご覧ください。','Compila el código fuente con CMake y Qt 6. Consulta los requisitos de tu sistema.'],
 };
