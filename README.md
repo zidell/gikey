@@ -14,7 +14,7 @@
 
 ## 다운로드
 
-[최신 릴리즈](https://github.com/zidell/gikey/releases/latest)에서 Windows x64 ZIP(미서명), macOS Apple Silicon ZIP(임시 서명, 미공증), Linux KDE Wayland 소스 묶음과 SHA256SUMS를 제공합니다. Windows는 압축을 풀고 폴더 안의 gikey.exe를 실행하세요. Linux는 실행 중인 KWin 버전에 맞춰 로컬에서 빌드합니다.
+[최신 릴리즈](https://github.com/zidell/gikey/releases/latest)에서 Windows x64 ZIP(미서명), macOS Apple Silicon DMG, Linux KDE Wayland 소스 묶음과 SHA256SUMS를 제공합니다. Windows는 압축을 풀고 폴더 안의 gikey.exe를 실행하세요. Linux는 실행 중인 KWin 버전에 맞춰 로컬에서 빌드합니다.
 
 `main`에 push하면 [GitHub Actions](https://github.com/zidell/gikey/actions/workflows/release.yml)가 세 OS의 빌드와 테스트를 실행합니다. 모두 성공한 커밋이 여전히 main의 최신 커밋이면 `build-실행번호` 태그로 배포합니다. PR에서는 배포하지 않습니다.
 

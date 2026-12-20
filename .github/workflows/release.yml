@@ -44,22 +44,51 @@ jobs:
           windeployqt --release --no-translations Gikey/gikey.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive -Path Gikey -DestinationPath gikey-windows-x64.zip
-      - name: Package macOS
-        if: runner.os == 'macOS'
+      - name: Check macOS signing configuration
+        id: signing
+        if: runner.os == 'macOS' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          CERTIFICATE: ${{ secrets.GIKEY_MAC_CERTIFICATE_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.GIKEY_MAC_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.GIKEY_APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.GIKEY_APPLE_APP_PASSWORD }}
+          TEAM_ID: ${{ secrets.GIKEY_APPLE_TEAM_ID }}
+        shell: bash
         run: |
-          mkdir Gikey
-          cp -R build/gikey.app Gikey/
-          cp README.md LICENSE vendor/tomlplusplus.LICENSE Gikey/
-          cp resources/fonts/LICENSE Gikey/font-license.txt
-          lipo -verify_arch arm64 Gikey/gikey.app/Contents/MacOS/gikey
-          macdeployqt Gikey/gikey.app -always-overwrite -no-strip
-          codesign --force --deep --sign - Gikey/gikey.app
-          codesign --verify --deep --strict Gikey/gikey.app
-          ditto -c -k --keepParent Gikey gikey-macos-arm64.zip
-      - uses: actions/upload-artifact@v4
+          if [[ -z "$CERTIFICATE$CERT_PASSWORD$APPLE_ID$APPLE_PASSWORD$TEAM_ID" ]]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            for name in CERTIFICATE CERT_PASSWORD APPLE_ID APPLE_PASSWORD TEAM_ID; do
+              if [[ -z "${!name}" ]]; then echo "Missing setting: $name" >&2; exit 1; fi
+            done
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: apple-actions/import-codesign-certs@63fff01cd422d4b7b855d40ca1e9d34d2de9427d # v3
+        if: steps.signing.outputs.enabled == 'true'
         with:
-          name: ${{ matrix.package }}
-          path: gikey-${{ matrix.package }}.zip
+          p12-file-base64: ${{ secrets.GIKEY_MAC_CERTIFICATE_BASE64 }}
+          p12-password: ${{ secrets.GIKEY_MAC_CERTIFICATE_PASSWORD }}
+      - name: Package macOS
+        if: steps.signing.outcome == 'success'
+        env:
+          SIGN_RELEASE: ${{ steps.signing.outputs.enabled }}
+          APPLE_ID: ${{ secrets.GIKEY_APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.GIKEY_APPLE_APP_PASSWORD }}
+          TEAM_ID: ${{ secrets.GIKEY_APPLE_TEAM_ID }}
+        run: bash scripts/package-macos.sh
+      - uses: actions/upload-artifact@v4
+        if: steps.signing.outcome == 'success'
+        with:
+          name: macos-arm64
+          path: |
+            gikey-macos-arm64.dmg
+            mac-signing.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: windows-x64
+          path: gikey-windows-x64.zip
           if-no-files-found: error
 
   linux:
@@ -68,7 +97,7 @@ jobs:
     steps:
       - name: Install Fedora KDE development dependencies
         run: |
-          dnf install -y git gcc-c++ cmake make extra-cmake-modules kwin-devel qt6-qtbase-devel qt6-qtdeclarative-devel layer-shell-qt-devel kdecoration-devel libxkbcommon-devel at-spi2-core-devel glib2-devel dbus-devel python3 ninja-build patch patchelf pkgconf-pkg-config libinput-devel wayland-devel tar gzip which google-noto-sans-fonts
+          dnf install -y git gcc-c++ cmake make extra-cmake-modules kwin-devel libepoxy-devel libdrm-devel vulkan-loader-devel vulkan-headers qt6-qtbase-devel qt6-qtdeclarative-devel layer-shell-qt-devel kdecoration-devel libxkbcommon-devel at-spi2-core-devel glib2-devel dbus-devel python3 ninja-build patch patchelf pkgconf-pkg-config libinput-devel wayland-devel tar gzip which google-noto-sans-fonts
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -101,10 +130,10 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          sha256sum gikey-windows-x64.zip gikey-macos-arm64.zip gikey-linux-source.tar.gz > SHA256SUMS
+          sha256sum gikey-windows-x64.zip gikey-macos-arm64.dmg gikey-linux-source.tar.gz > SHA256SUMS
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA" || exit 0
           tag="build-$GITHUB_RUN_NUMBER"
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Gikey · Build $GITHUB_RUN_NUMBER" --latest \
-            --notes "Windows x64 (unsigned ZIP), macOS Apple silicon (ad-hoc signed, not notarized), Linux KDE Wayland (build from source against your local KWin SDK). Commit $GITHUB_SHA." \
-            gikey-windows-x64.zip gikey-macos-arm64.zip gikey-linux-source.tar.gz SHA256SUMS
+            --notes "Windows x64 (unsigned ZIP), macOS Apple silicon (DMG, $(cat mac-signing.txt)), Linux KDE Wayland (build from source against your local KWin SDK). Commit $GITHUB_SHA." \
+            gikey-windows-x64.zip gikey-macos-arm64.dmg gikey-linux-source.tar.gz SHA256SUMS
