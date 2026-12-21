@@ -164,19 +164,21 @@ struct Accessibility::Private {
     QJsonObject collect(const QJsonObject &w){
         foreground(w);observed=GetForegroundWindow();nodes.clear();root.Reset();checked(automation->ElementFromHandleBuildCache(observed,cache.Get(),&root),"ElementFromHandle");
         struct Pending{ComPtr<IUIAutomationElement> node;QStringList ancestors;QRectF clip;int depth;ComPtr<IUIAutomationElement> document;};
-        QVector<Pending> pending{{root,{},rectFromJson(w["nativeClientBox"]),0}};QVector<Target> targets;
+        QVector<Pending> pending{{root,{},rectFromJson(w["nativeClientBox"]),0}};WebPageScrollHints pageHints;QVector<Target> targets;
         while(!pending.isEmpty()){
             check();auto item=pending.takeLast();++visited;auto node=item.node;BOOL enabled=FALSE,offscreen=FALSE;RECT rawRect{};CONTROLTYPEID type=0;
             checked(node->get_CachedIsEnabled(&enabled),"Enabled");checked(node->get_CachedIsOffscreen(&offscreen),"Offscreen");checked(node->get_CachedBoundingRectangle(&rawRect),"Bounds");checked(node->get_CachedControlType(&type),"ControlType");
             auto raw=rect(rawRect);
-            auto document=webDocument(node.Get(),type)?node:item.document;
+            const bool isDocument=webDocument(node.Get(),type);
+            auto document=isDocument?node:item.document;
             auto id=runtimeId(node.Get());QString semantic=document.Get()?webRole(type):role(type);
-            bool scroll=scrollable(node.Get())||webDocument(node.Get(),type);
+            bool scroll=scrollable(node.Get())||isDocument;
             bool boundary=scroll||(document.Get()&&type==UIA_DocumentControlTypeId);
             bool layout=webHintLayout(document.Get()!=nullptr,semantic,boundary);
             if(!webHintTraverse(layout,true,!offscreen))continue;
             auto geometry=webHintGeometry(raw,item.clip,layout,boundary);
             auto clip=geometry.target;if(!geometry.descend)continue;
+            if(isDocument)pageHints.observeDocument(id,item.ancestors,nativeToLogical(clip,w["displays"].toArray()),item.document.Get()!=nullptr);
             auto c=capabilities(node.Get(),enabled,!offscreen);
             bool clickable=document.Get()?webHintCandidate(semantic,c):semantic!="scroll bar"&&semantic!="container"&&webHintCandidate(semantic,c);
             if(!document.Get()&&semantic=="container")clickable=type==UIA_CustomControlTypeId?isClickCandidate(c):type==UIA_DocumentControlTypeId&&c.editable;
@@ -188,7 +190,7 @@ struct Accessibility::Private {
             ComPtr<IUIAutomationElementArray> children;checked(node->FindAllBuildCache(TreeScope_Children,condition.Get(),cache.Get(),&children),"Children");int count=0;checked(children->get_Length(&count),"Child count");count=accessibilityChildBudget(item.depth,count,pruned);
             auto ancestors=item.ancestors;ancestors.append(id);for(int i=count-1;i>=0;--i){ComPtr<IUIAutomationElement> child;checked(children->GetElement(i,&child),"Child");pending.append({child,ancestors,geometry.children,item.depth+1,document});}
         }
-        foreground(w);QJsonArray out;for(auto &t:targets){auto stored=nodes[t.id];if(t.kind=="click"&&stored.document.Get()&&!hit(stored,t.box,w))continue;out.append(t.json());}return {{"targets",out},{"visited",visited},{"pruned_subtrees",pruned},{"query_ms",timer.elapsed()}};
+        foreground(w);QJsonArray out;for(auto &t:targets){if(pageHints.excludes(t))continue;auto stored=nodes[t.id];if(t.kind=="click"&&stored.document.Get()&&!hit(stored,t.box,w))continue;out.append(t.json());}return {{"targets",out},{"visited",visited},{"pruned_subtrees",pruned},{"query_ms",timer.elapsed()}};
     }
     QJsonObject validate(const QJsonObject &w,const Target &wanted){
         foreground(w);require(observed==GetForegroundWindow()&&nodes.contains(wanted.id),"대상 캐시가 없습니다");auto stored=nodes[wanted.id];auto node=stored.element;auto current=node;

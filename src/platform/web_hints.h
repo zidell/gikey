@@ -2,7 +2,27 @@
 #pragma once
 #include "core.h"
 #include <QStringList>
+#include <QSet>
+#include <QHash>
 #include <optional>
+
+// D/F already targets the page. Some providers expose its viewport as a
+// separate scroll area around the document. Keep both for traversal and
+// clipping, but omit their scroll labels before hint assignment.
+class WebPageScrollHints {
+    QSet<QString> pages;
+    QHash<QString,QRectF> wrappers;
+public:
+    void observeDocument(const QString &id,const QStringList &ancestors,const QRectF &viewport,bool nested){
+        if(nested||viewport.isEmpty())return;
+        pages.insert(id);
+        for(const auto &ancestor:ancestors)wrappers.insert(ancestor,viewport);
+    }
+    bool excludes(const Target &target) const {
+        return target.kind=="scroll"&&(pages.contains(target.id)||
+            (wrappers.contains(target.id)&&wrappers.value(target.id)==target.box));
+    }
+};
 
 // Shared accessibility tree bounds. A subtree past them is pruned, never
 // fatal: one deep wrapper chain (Google's AI overview sits past depth 40 from

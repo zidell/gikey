@@ -432,7 +432,7 @@ struct Accessibility::Private {
         // Each worker validates only its latest collection. Retaining controls
         // from older browser windows keeps their entire accessible trees alive.
         nodes.clear();transforms.clear();if(!pageOnly)nodeCoordinates.clear();customActions.clear();layoutNodes.clear();bridgeNodes.clear();targetDocuments.clear();
-        if(pageOnly)root=webDocument;else prepare(window);errorCode="accessibility_query_failed";QVector<Target> targets,bars;QHash<QString,Target> containers,scrolls;QSet<QString> evidence;
+        if(pageOnly)root=webDocument;else prepare(window);errorCode="accessibility_query_failed";WebPageScrollHints pageHints;QVector<Target> targets,bars;QHash<QString,Target> containers,scrolls;QSet<QString> evidence;
         const QSet<QString> clicks={"push button","push button menu","button","toggle button","check box","radio button","entry","password text","link","combo box","menu item","check menu item","radio menu item","page tab","spin button"};
         const QSet<QString> scrollRoles={"scroll pane","document web","document frame","document text","viewport"};
         QHash<QString,QVector<Ref<AtspiAccessible>>> branches;bool batched=false;
@@ -561,6 +561,7 @@ struct Accessibility::Private {
                 transforms.insert(id,transform);auto raw=transform.mapRect(native);
                 auto geometry=webHintGeometry(raw,item.clip,layout,role=="document web"||scrollRoles.contains(role));
                 clip=geometry.target;childClip=geometry.children;
+                if(role=="document web"&&visible)pageHints.observeDocument(id,item.ancestors,clip,item.depth>0&&item.insideDocument);
                 if(!item.ancestors.isEmpty()&&(isItemRole(role)||scrolls.contains(item.ancestors.last()))){
                     auto parent=item.ancestors.last();
                     if(containers.contains(parent)&&!raw.isEmpty()&&raw.right()>item.clip.left()&&raw.left()<item.clip.right()&&(raw.top()<item.clip.top()-2||raw.bottom()>item.clip.bottom()+2))evidence.insert(parent);
@@ -598,6 +599,9 @@ struct Accessibility::Private {
                     if(clickable&&(!standardOnly||clicks.contains(role)||role=="slider"||capability.editable)){targets.append(t);if(document)targetDocuments.insert(id,document);if(!explicitClick.isEmpty())customActions.insert(id,explicitClick);}
                     if(container){auto s=t;s.kind="scroll";containers.insert(id,s);}
                     if(scrollRoles.contains(role)||scrollAction){t.kind="scroll";scrolls.insert(id,t);scrollChain.append(id);}
+                    // A web panel may contain only paragraphs omitted by the batch query.
+                    // Explicit scrollUp/scrollDown still proves vertical scrolling.
+                    if(item.insideDocument&&scrollAction)evidence.insert(id);
                     if(role=="scroll bar"&&!state(states.get(),ATSPI_STATE_HORIZONTAL)&&(state(states.get(),ATSPI_STATE_VERTICAL)||t.box.height()>t.box.width())){bars.append(t);if(!item.scrollAncestors.isEmpty())evidence.insert(item.scrollAncestors.last());}
                 }
             }
@@ -629,6 +633,7 @@ struct Accessibility::Private {
             }
         }
         int occluded=0;QJsonArray result;for(auto &t:targets){
+            if(pageHints.excludes(t))continue;
             if(t.kind=="click"&&targetDocuments.contains(t.id)){
                 auto document=targetDocuments[t.id];
                 if(!webHit(document.get(),transforms.value(nodeId(document.get()),webTransform),t)){++occluded;continue;}

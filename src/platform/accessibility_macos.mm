@@ -196,7 +196,7 @@ struct Accessibility::Private {
         root=currentRoot(w);nodes.clear();auto box=axBounds(root.get());auto expected=rectFromJson(w["clientBox"]);
         require(!box.isEmpty()&&expected.adjusted(-4,-4,4,4).contains(box),"활성 창의 AX 좌표가 변경되었습니다");
         struct Pending{CFRef<AXUIElementRef> node;QString path;QStringList ancestors;QRectF clip;int depth;CFRef<AXUIElementRef> document;QString parentRole;bool visibleChildren=false;};
-        QVector<Pending> pending{{root,"0",{},expected,0,{},{}}};QVector<Target> targets;QJsonArray staleNodes;
+        QVector<Pending> pending{{root,"0",{},expected,0,{},{}}};WebPageScrollHints pageHints;QVector<Target> targets;QJsonArray staleNodes;
         int invokable=0,selectable=0,editable=0,adjustable=0,focusable=0,structuralFocus=0,clicks=0,stale=0;
         while(!pending.isEmpty()){
             check();auto item=pending.takeLast();++visited;auto node=item.node;try {bool hidden=axBool(node.get(),kAXHiddenAttribute,false);if(hidden)continue;
@@ -210,6 +210,7 @@ struct Accessibility::Private {
             CFArrayRef array=children&&CFGetTypeID(children.get())==CFArrayGetTypeID()?(CFArrayRef)children.get():nullptr;
             CFIndex total=array?CFArrayGetCount(array):0,count=accessibilityChildBudget(item.depth,int(total),pruned);
             QString id=QString::number(w["pid"].toInt())+":"+item.path;
+            if(role=="AXWebArea")pageHints.observeDocument(id,item.ancestors,clip,bool(item.document));
             auto childClip=role=="AXScrollArea"?viewport(node.get(),geometry.children):geometry.children;
             auto ancestors=item.ancestors;ancestors.append(id);
             // Optional metadata on this node must not discard its known children.
@@ -228,7 +229,7 @@ struct Accessibility::Private {
             }
             } catch(const AXInvalidElement &e) {if(item.depth==0)throw;++stale;if(staleNodes.size()<32)staleNodes.append(QJsonObject{{"path",item.path},{"attribute",e.attribute},{"parent_role",item.parentRole},{"children_attribute",item.visibleChildren?"AXVisibleChildren":"AXChildren"},{"identity",QString::number(CFHash(node.get()))}});}
         }
-        require(CFEqual(root.get(),currentRoot(w).get()),"활성 창이 변경되었습니다");QJsonArray result;for(auto &t:targets){auto stored=nodes[t.id];if(t.kind=="click"&&stored.document&&!hit(stored,t.box))continue;result.append(t.json());}
+        require(CFEqual(root.get(),currentRoot(w).get()),"활성 창이 변경되었습니다");QJsonArray result;for(auto &t:targets){if(pageHints.excludes(t))continue;auto stored=nodes[t.id];if(t.kind=="click"&&stored.document&&!hit(stored,t.box))continue;result.append(t.json());}
         return {{"targets",result},{"visited",visited},{"query_ms",timer.elapsed()},{"diagnostics",QJsonObject{{"invokable",invokable},{"selectable",selectable},{"editable",editable},{"adjustable",adjustable},{"focusable",focusable},{"structural_focus_excluded",structuralFocus},{"click_targets",clicks},{"stale_elements",stale},{"pruned_subtrees",pruned},{"stale_nodes",staleNodes}}}};
     }
     QJsonObject validate(const QJsonObject &w,const Target &wanted){

@@ -12,6 +12,23 @@
 int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     require(webDocumentVisible(true,false,true)&&webDocumentVisible(true,true,false),"Scrolled document visibility rejected");
     require(!webDocumentVisible(false,true,true)&&!webDocumentVisible(true,false,false),"Hidden or unmeasured document admitted");
+    WebPageScrollHints pageHints;
+    const QRectF pageBox(16,97,1920,1113);
+    pageHints.observeDocument("page",{"window","wrapper"},pageBox,false);
+    pageHints.observeDocument("iframe",{"window","wrapper","page","panel"},pageBox,true);
+    Target hint;hint.kind="scroll";hint.box=pageBox;
+    for(auto id:{"page","wrapper"}){
+        hint.id=id;
+        require(pageHints.excludes(hint),"Default document scroll hint survived");
+    }
+    for(auto id:{"panel","iframe","sibling"}){
+        hint.id=id;
+        require(!pageHints.excludes(hint),"Independent scroll hint lost");
+    }
+    hint.id="window";hint.box=QRectF(0,0,1952,1242);
+    require(!pageHints.excludes(hint),"Larger native scroll ancestor lost");
+    hint.id="page";hint.kind="click";hint.box=pageBox;
+    require(!pageHints.excludes(hint),"Document click removed with scroll hint");
     auto scrollPoints=webScrollPoints({274,162,1274,752});
     require(scrollPoints.size()==3&&scrollPoints[0]==QPointF(911,538)&&scrollPoints[1]==QPointF(1524,538)&&scrollPoints[2]==QPointF(298,538),"Main document scroll point must precede sidebars");
     require(implicitWebBodyFocus(0,1,true),"Verified default document body rejected");
