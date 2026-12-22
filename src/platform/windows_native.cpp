@@ -71,6 +71,7 @@ class WindowsPlatform:public NativePlatform {
     static LRESULT CALLBACK keyboardProc(int code,WPARAM message,LPARAM data){
         if(code<0||!active)return CallNextHookEx(nullptr,code,message,data);
         auto e=reinterpret_cast<KBDLLHOOKSTRUCT*>(data);
+        if(windowsTextPacket(e->vkCode))return CallNextHookEx(nullptr,code,message,data);
         NativeKey k;DWORD vk=e->vkCode;bool extended=(e->flags&LLKHF_EXTENDED)!=0;
         const DWORD scan=e->scanCode?e->scanCode:MapVirtualKeyW(vk,MAPVK_VK_TO_VSC);
         if(vk==VK_CONTROL)vk=extended?VK_RCONTROL:VK_LCONTROL;

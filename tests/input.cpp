@@ -15,6 +15,7 @@ int main(int argc,char **argv){QCoreApplication app(argc,argv);try{
     require(!windowsKeyTrackedAfterEvent(true,false,true,true),"Injected keyup left a remapped key stuck");
     require(!windowsKeyTrackedAfterEvent(false,true,false,true),"Injected keydown armed tracked state");
     require(windowsKeyTrackedAfterEvent(true,true,false,true),"Injected keydown cleared an existing physical hold");
+    require(windowsTextPacket(0xe7)&&!windowsTextPacket(0x44)&&!windowsTextPacket(0x78),"Unicode text was handled as a physical key");
     require(windowsShouldHandleKey(false,0,0x47495649),"Physical Windows key was excluded");
     require(windowsShouldHandleKey(false,0x47495649,0x47495649),"Physical key metadata matched Gikey's marker");
     require(windowsShouldHandleKey(true,0,0x47495649),"Deskflow SendInput key was excluded");
